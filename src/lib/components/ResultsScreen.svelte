@@ -26,6 +26,7 @@
 		fallbackMessage = null,
 		durationMs = 0,
 		totalCount = 0,
+		isLoading = false,
 		onSearchAgain = (q: string, m: SearchMode, f: SearchFilter) => {},
 		onOpenWebTab = (url: string, title: string) => {},
 		onBackToHome = () => {}
@@ -37,6 +38,7 @@
 		fallbackMessage?: string | null;
 		durationMs: number;
 		totalCount: number;
+		isLoading?: boolean;
 		onSearchAgain?: (q: string, m: SearchMode, f: SearchFilter) => void;
 		onOpenWebTab?: (url: string, title: string) => void;
 		onBackToHome?: () => void;
@@ -172,7 +174,60 @@
 				</div>
 			{/if}
 
-			{#if filteredResults.length === 0}
+			{#if isLoading}
+				<!-- LOADING SKELETON SCANNER STATE -->
+				<div class="flex flex-col gap-4 py-2 animate-pulse select-none">
+					<!-- Animated Search Status Bar -->
+					<div class="flex items-center justify-between border-b border-[var(--border)] pb-3 font-mono text-xs text-[var(--accent)]">
+						<div class="flex items-center gap-2.5">
+							<span class="relative flex h-2.5 w-2.5">
+								<span class="absolute inline-flex h-full w-full animate-ping rounded-full bg-[var(--accent)] opacity-75"></span>
+								<span class="relative inline-flex h-2.5 w-2.5 rounded-full bg-[var(--accent)]"></span>
+							</span>
+							<span class="font-semibold uppercase tracking-wider">Memuat hasil pencarian "{query}"...</span>
+						</div>
+						<span class="text-[10px] text-[var(--text-faint)] tracking-widest uppercase">SearXNG Metasearch</span>
+					</div>
+
+					<!-- Hero Skeleton Card -->
+					<div class="rounded-[var(--radius-lg)] bg-[var(--surface)] border border-[var(--border)] p-6 space-y-4">
+						<div class="flex items-center gap-2">
+							<div class="h-4 w-4 rounded-full bg-white/10"></div>
+							<div class="h-3 w-28 rounded-md bg-white/10"></div>
+							<div class="h-3 w-36 rounded-md bg-white/5"></div>
+						</div>
+						<div class="h-6 w-3/4 rounded-md bg-white/15"></div>
+						<div class="space-y-2">
+							<div class="h-3.5 w-full rounded-md bg-white/10"></div>
+							<div class="h-3.5 w-4/5 rounded-md bg-white/10"></div>
+						</div>
+						<div class="pt-3 border-t border-[var(--border)] grid grid-cols-1 sm:grid-cols-2 gap-3">
+							<div class="h-12 rounded-md bg-white/5"></div>
+							<div class="h-12 rounded-md bg-white/5"></div>
+							<div class="h-12 rounded-md bg-white/5"></div>
+							<div class="h-12 rounded-md bg-white/5"></div>
+						</div>
+					</div>
+
+					<!-- Secondary Skeleton Cards -->
+					{#each [1, 2, 3] as _}
+						<div class="rounded-[var(--radius-lg)] bg-[var(--surface)] border border-[var(--border)] p-5 space-y-3">
+							<div class="flex items-center justify-between">
+								<div class="flex items-center gap-2">
+									<div class="h-3 w-6 rounded-md bg-white/10"></div>
+									<div class="h-3 w-32 rounded-md bg-white/10"></div>
+								</div>
+								<div class="h-3 w-16 rounded-md bg-white/5"></div>
+							</div>
+							<div class="h-5 w-2/3 rounded-md bg-white/15"></div>
+							<div class="space-y-1.5">
+								<div class="h-3 w-full rounded-md bg-white/10"></div>
+								<div class="h-3 w-5/6 rounded-md bg-white/10"></div>
+							</div>
+						</div>
+					{/each}
+				</div>
+			{:else if filteredResults.length === 0}
 				<!-- Empty Results State -->
 				<div class="rounded-[var(--radius-lg)] bg-[var(--surface)] border border-[var(--border)] p-12 text-center shadow-sm">
 					<p class="mb-2 text-sm font-bold text-[var(--text)]">

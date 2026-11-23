@@ -69,19 +69,21 @@
 <div class="relative flex min-h-[calc(100vh-120px)] flex-col items-center justify-center px-4 py-12 select-none">
 	<!-- 1. Judul & Subjudul Ditaruh Di Atas Search Bar -->
 	<div class="mb-7 text-center">
-		<h1 class="wordmark-title text-4xl sm:text-5xl md:text-6xl font-black tracking-[-0.03em] uppercase">
+		<h1 class="wordmark-title text-4xl sm:text-5xl md:text-6xl font-black tracking-[-0.04em] uppercase text-white">
 			QORI
 		</h1>
-		<p class="mt-2 text-sm sm:text-base text-[var(--text-dim)]">
-			Personal search that <span class="tagline-accent text-lg sm:text-xl text-[var(--text)] italic">belongs</span> entirely to you.
+		<p class="mt-2 text-sm sm:text-base text-[var(--text-dim)] font-mono">
+			Personal search that <span class="tagline-accent text-lg sm:text-xl text-[var(--text)] italic font-serif">belongs</span> entirely to you.
 		</p>
 	</div>
 
-	<!-- 2. Centered Main Search Pill (~840px wide x 68px tall, white/surface, soft shadow) -->
+	<!-- 2. Centered Main Search Bar (~840px wide x 64px tall, clean architectural surface) -->
 	<div class="relative w-full max-w-[840px]">
 		<div
-			class="relative flex h-[68px] w-full items-center gap-3 rounded-full bg-[var(--surface)]/80 backdrop-blur-xl px-5 shadow-[var(--shadow-search)] border border-white/10 focus-within:border-[var(--accent)] focus-within:ring-3 focus-within:ring-[var(--accent-soft)] transition-all duration-200"
+			class="relative flex h-[62px] w-full items-center gap-3 rounded-full bg-[var(--surface)]/90 backdrop-blur-2xl px-5 shadow-[var(--shadow-search)] border border-white/10 focus-within:border-white/30 focus-within:ring-1 focus-within:ring-white/20 transition-all duration-150"
 		>
+			<!-- Leading Search Icon -->
+			<Search class="h-4 w-4 text-[var(--text-dim)] shrink-0 ml-1" />
 
 			<!-- Search Input Field -->
 			<input
@@ -90,19 +92,19 @@
 				bind:value={query}
 				oninput={handleInput}
 				onkeydown={handleKeydown}
-				placeholder="Search the web"
-				class="flex-1 bg-transparent text-base sm:text-lg font-medium text-[var(--text)] placeholder-[var(--text-faint)] focus:outline-none focus:ring-0 focus-visible:outline-none outline-none border-none ring-0 shadow-none"
+				placeholder="Search Anything..."
+				class="flex-1 bg-transparent text-sm sm:text-base font-normal text-[var(--text)] placeholder-[var(--text-faint)] focus:outline-none focus:ring-0 focus-visible:outline-none outline-none border-none ring-0 shadow-none"
 			/>
 
-			<!-- Search Submit Action Button -->
+			<!-- Search Submit Action Button: High-Contrast Pure White Brutalist Button -->
 			<button
 				onclick={() => submitSearch()}
-				class="h-10 px-5 rounded-full bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white flex items-center gap-2 text-xs font-semibold shadow-sm transition-all hover:scale-102"
+				class="h-9 px-4 rounded-full bg-white text-black hover:bg-neutral-200 active:bg-neutral-300 flex items-center gap-1.5 text-xs font-bold tracking-wider shadow-sm transition-all"
 				title="Submit Search (Enter)"
 				aria-label="Search"
 			>
-				<Search class="h-4 w-4" />
-				<span class="hidden sm:inline">Search</span>
+				<span>SEARCH</span>
+				<span class="font-mono text-[10px] opacity-75">↵</span>
 			</button>
 		</div>
 

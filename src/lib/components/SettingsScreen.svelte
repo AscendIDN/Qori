@@ -51,13 +51,12 @@
 	let importSuccess = $state<string | null>(null);
 
 	const wallpapersList: { id: WallpaperId; name: string; theme: 'dark' | 'light'; colors: string }[] = [
-		{ id: 'dark-lavender', name: 'Aurora Lavender', theme: 'dark', colors: 'from-[#121324] via-[#6C5CE7] to-[#FD79A8]' },
-		{ id: 'dark-midnight', name: 'Velvet Midnight', theme: 'dark', colors: 'from-[#0B0C14] via-[#4A154B] to-[#3B3B98]' },
-		{ id: 'dark-emerald', name: 'Emerald Twilight', theme: 'dark', colors: 'from-[#091418] via-[#00B894] to-[#0984E3]' },
-		{ id: 'light-pastel', name: 'Opera Pastel Cloud', theme: 'light', colors: 'from-[#E8EDF9] via-[#D0BFFF] to-[#FCC2D7]' },
-		{ id: 'light-breeze', name: 'Morning Breeze', theme: 'light', colors: 'from-[#E7F5FF] via-[#74C0FC] to-[#63E6BE]' },
-		{ id: 'light-golden', name: 'Golden Warmth', theme: 'light', colors: 'from-[#FFF4E6] via-[#FFD8A8] to-[#FFC9C9]' },
-		{ id: 'solid', name: 'Solid Minimalist', theme: 'dark', colors: 'from-zinc-800 to-zinc-900' }
+		{ id: 'dark-obsidian', name: 'Dark Obsidian', theme: 'dark', colors: 'from-[#0A0B0E] via-[#12141C] to-[#0A0B0E]' },
+		{ id: 'dark-midnight', name: 'Stealth Titanium', theme: 'dark', colors: 'from-[#080A10] via-[#0E131F] to-[#080A10]' },
+		{ id: 'dark-emerald', name: 'Cybernetic Slate', theme: 'dark', colors: 'from-[#070D0E] via-[#0B171A] to-[#070D0E]' },
+		{ id: 'solid', name: 'Pure Monochromatic', theme: 'dark', colors: 'from-[#0A0B0E] to-[#0A0B0E]' },
+		{ id: 'light-clean', name: 'Clean Editorial', theme: 'light', colors: 'from-[#F8F9FA] via-[#ECEEF2] to-[#F8F9FA]' },
+		{ id: 'light-breeze', name: 'Architectural Paper', theme: 'light', colors: 'from-[#F5F5F7] via-[#E8EAEF] to-[#F5F5F7]' }
 	];
 
 	onMount(async () => {

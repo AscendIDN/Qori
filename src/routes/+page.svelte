@@ -29,7 +29,7 @@
 
 	// Appearance & Customization Tokens
 	let theme = $state<'dark' | 'light'>('dark');
-	let wallpaper = $state<WallpaperId>('dark-lavender');
+	let wallpaper = $state<WallpaperId>('dark-obsidian');
 	let wallpaperDim = $state(0);
 	let wallpaperBlur = $state(0);
 	let reduceTransparency = $state(false);
@@ -46,6 +46,7 @@
 	let searchResults = $state<DocumentItem[]>([]);
 	let searchDurationMs = $state(0);
 	let searchTotal = $state(0);
+	let isSearching = $state(false);
 
 	// App Stats
 	let stats = $state<AppStats>({
@@ -73,6 +74,8 @@
 			cur.title = query;
 			cur.page = 'results';
 		}
+		isSearching = true;
+		searchResults = [];
 		try {
 			const resp = await api.search(query, mode, filter);
 			searchResults = resp.documents;
@@ -82,6 +85,8 @@
 			searchFallback = resp.fallback ?? null;
 		} catch (err) {
 			console.error('Search failed:', err);
+		} finally {
+			isSearching = false;
 		}
 	}
 
@@ -187,7 +192,7 @@
 </script>
 
 <div
-	class="relative flex h-screen w-screen overflow-hidden bg-transparent text-[var(--text)] transition-colors duration-200 select-none"
+	class="relative flex h-screen w-screen overflow-hidden bg-[var(--bg)] text-[var(--text)] transition-colors duration-200 select-none"
 >
 	<!-- Dynamic Ambient Wallpaper System (6 Curated Multi-Stop Gradients + Dim/Blur) -->
 	<Wallpaper
@@ -227,6 +232,7 @@
 			bind:activeTabId
 			bind:query={currentQuery}
 			mode={currentMode}
+			isLoading={isSearching}
 			onSearch={handleSearch}
 			onNewTab={handleNewTab}
 			onOpenSettings={handleOpenSettings}
@@ -234,7 +240,7 @@
 		/>
 
 		<!-- Main Content Area: Seamless over wallpaper without enclosing card -->
-		<main class="relative flex-1 min-h-0 overflow-y-auto overflow-x-hidden">
+		<main class="relative flex-1 min-h-0 overflow-y-auto overflow-x-hidden no-scrollbar">
 			{#key activeTab.id + '-' + activeTab.page}
 				<div class="screen-wipe min-h-full">
 					{#if activeTab.page === 'search'}
@@ -252,6 +258,7 @@
 							fallbackMessage={searchFallback}
 							durationMs={searchDurationMs}
 							totalCount={searchTotal}
+							isLoading={isSearching}
 							onSearchAgain={handleSearch}
 							onOpenWebTab={handleOpenUrl}
 							onBackToHome={() => handleSidebarSelectPage('search')}

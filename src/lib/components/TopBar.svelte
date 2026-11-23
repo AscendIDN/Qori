@@ -79,17 +79,17 @@
 	<!-- Left Side: Chrome Tabs (Active Tab Merged with Navbar) + '+' Button -->
 	<div
 		data-tauri-drag-region
-		class="flex items-end h-full gap-0 flex-1 overflow-x-auto overflow-y-hidden no-scrollbar pl-1 pr-3"
+		class="flex items-end h-full gap-1.5 flex-1 overflow-x-auto overflow-y-hidden no-scrollbar pl-1 pr-3"
 	>
 		{#each tabs as tab, i (tab.id)}
 			{@const isActive = tab.id === activeTabId}
 			{@const nextActive = tabs[i + 1]?.id === activeTabId}
 
 			<div
-				class={`group relative flex items-center gap-2 px-3 text-xs cursor-pointer select-none transition-colors duration-150 ${
+				class={`group relative flex items-center gap-2 px-3 text-xs cursor-pointer select-none transition-all duration-150 ${
 					isActive
 						? 'z-20 h-[36px] max-w-[220px] min-w-[140px] text-[var(--text)] font-semibold rounded-t-[10px] bg-[var(--chrome-surface)] -mb-[1px]'
-						: 'z-10 h-[32px] max-w-[210px] min-w-[130px] text-[var(--text-dim)] hover:text-[var(--text)] hover:bg-white/[0.08] rounded-t-[8px] mb-[2px]'
+						: 'z-10 h-[36px] max-w-[210px] min-w-[130px] text-[var(--text-dim)] hover:text-[var(--text)] hover:bg-white/[0.08] rounded-t-[10px] -mb-[1px]'
 				}`}
 				onclick={() => onSelectTab(tab.id)}
 				role="button"
@@ -160,11 +160,6 @@
 					<X class="h-3 w-3" />
 				</button>
 			</div>
-
-			<!-- Divider between inactive tabs -->
-			{#if !isActive && !nextActive && i < tabs.length - 1}
-				<div class="w-[1px] h-3.5 bg-white/15 my-auto mb-2 shrink-0 -mx-[1px]" aria-hidden="true"></div>
-			{/if}
 		{/each}
 
 		<!-- New Tab Button: Circular '+' button -->

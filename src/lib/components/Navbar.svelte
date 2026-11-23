@@ -33,7 +33,8 @@
 		onSearch = (q: string, m: SearchMode) => {},
 		onNewTab = () => {},
 		onOpenSettings = (section: 'general' | 'library' | 'sources') => {},
-		theme = $bindable<'dark' | 'light'>('dark')
+		theme = $bindable<'dark' | 'light'>('dark'),
+		isLoading = false
 	}: {
 		tabs: BrowserTab[];
 		activeTabId: string;
@@ -43,6 +44,7 @@
 		onNewTab?: () => void;
 		onOpenSettings?: (section: 'general' | 'library' | 'sources') => void;
 		theme: 'dark' | 'light';
+		isLoading?: boolean;
 	} = $props();
 
 	let queryInput = $state('');
@@ -211,14 +213,14 @@
 		<div
 			class="relative flex h-[34px] w-full items-center gap-2 rounded-full bg-[var(--chrome-urlbar)] px-3 text-xs shadow-inner border border-white/10 focus-within:border-[var(--accent)] focus-within:ring-2 focus-within:ring-[var(--accent-soft)] transition-all"
 		>
-			<!-- VPN Badge (Integrated in URL Bar as in Opera) -->
+			<!-- VPN Badge (Clean Security Indicator) -->
 			<div class="relative">
 				<button
 					onclick={() => (isVpnPopoverOpen = !isVpnPopoverOpen)}
-					class={`flex items-center gap-1 px-2 py-0.5 rounded-full font-mono text-[10px] font-bold tracking-wider transition-all ${
+					class={`flex items-center gap-1 px-2 py-0.5 rounded-full font-mono text-[10px] font-bold tracking-wider transition-all border ${
 						isVpnActive
-							? 'bg-[var(--accent)] text-white shadow-xs'
-							: 'bg-[var(--surface-hover)] text-[var(--text-dim)] border border-[var(--border)]'
+							? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
+							: 'bg-[var(--surface-hover)] text-[var(--text-dim)] border-[var(--border)]'
 					}`}
 					title={`VPN: ${isVpnActive ? 'Active' : 'Disabled'} (${selectedProxy})`}
 				>
@@ -267,8 +269,12 @@
 				{/if}
 			</div>
 
-			<!-- Search / Address Icon -->
-			<Search class="h-3.5 w-3.5 text-[var(--text-dim)] shrink-0 ml-0.5" />
+			<!-- Search / Address Icon (or spinner when searching) -->
+			{#if isLoading}
+				<RotateCcw class="h-3.5 w-3.5 animate-spin text-[var(--accent)] shrink-0 ml-0.5" />
+			{:else}
+				<Search class="h-3.5 w-3.5 text-[var(--text-dim)] shrink-0 ml-0.5" />
+			{/if}
 
 			<!-- Address / Search Input Field -->
 			<input
@@ -459,4 +465,11 @@
 			{/if}
 		</div>
 	</div>
+
+	<!-- Loading Progress Bar on Navbar Bottom Border -->
+	{#if isLoading}
+		<div class="absolute -bottom-[1px] left-0 right-0 h-[2px] overflow-hidden bg-transparent z-40 pointer-events-none">
+			<div class="h-full w-full bg-gradient-to-r from-transparent via-[var(--accent)] to-transparent animate-pulse"></div>
+		</div>
+	{/if}
 </div>

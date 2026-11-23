@@ -1,15 +1,18 @@
 <script lang="ts">
 	export type WallpaperId =
-		| 'dark-lavender'
+		| 'dark-obsidian'
 		| 'dark-midnight'
 		| 'dark-emerald'
-		| 'light-pastel'
+		| 'light-clean'
 		| 'light-breeze'
-		| 'light-golden'
-		| 'solid';
+		| 'solid'
+		// legacy aliases for backward compatibility
+		| 'dark-lavender'
+		| 'light-pastel'
+		| 'light-golden';
 
 	let {
-		wallpaper = 'dark-lavender',
+		wallpaper = 'dark-obsidian',
 		theme = 'dark',
 		dim = 0,
 		blur = 0,
@@ -22,106 +25,66 @@
 		customColor?: string;
 	} = $props();
 
-	// If wallpaper is not explicitly chosen, choose default based on theme
+	// Resolve active wallpaper cleanly, mapping legacy names to modern Obsidian presets
 	let activeWallpaper = $derived.by(() => {
 		if (wallpaper === 'solid') return 'solid';
-		if (theme === 'light' && wallpaper.startsWith('dark-')) {
-			return 'light-pastel';
+		if (wallpaper === 'dark-lavender') return 'dark-obsidian';
+		if (wallpaper === 'light-pastel' || wallpaper === 'light-golden') return 'light-clean';
+		if (theme === 'light' && (wallpaper.startsWith('dark-') || wallpaper === 'dark-obsidian')) {
+			return 'light-clean';
 		}
-		if (theme === 'dark' && wallpaper.startsWith('light-')) {
-			return 'dark-lavender';
+		if (theme === 'dark' && (wallpaper.startsWith('light-') || wallpaper === 'light-clean')) {
+			return 'dark-obsidian';
 		}
 		return wallpaper;
 	});
 </script>
 
-<div class="pointer-events-none fixed inset-0 z-0 overflow-hidden select-none" aria-hidden="true">
+<div class="pointer-events-none fixed -inset-[2px] z-0 overflow-hidden select-none" aria-hidden="true">
 	<!-- Background Wallpaper Base -->
 	<div
 		class="absolute inset-0 transition-all duration-700 ease-out"
-		style={`filter: blur(${blur}px); transform: scale(1.05);`}
+		style={`filter: blur(${blur}px); transform: scale(1.02);`}
 	>
 		{#if activeWallpaper === 'solid'}
 			<div
 				class="h-full w-full"
-				style={`background-color: ${customColor || (theme === 'dark' ? '#12131C' : '#F4F6FC')};`}
+				style={`background-color: ${customColor || (theme === 'dark' ? '#0A0B0E' : '#FAFAFA')};`}
 			></div>
-		{:else if activeWallpaper === 'dark-lavender'}
-			<!-- Reference Dark: Opera-inspired Soft Lavender, Indigo & Twilight Pink -->
-			<div
-				class="h-full w-full bg-gradient-to-br from-[#0F1020] via-[#161730] to-[#0D0E1A] relative"
-			>
+		{:else if activeWallpaper === 'dark-obsidian'}
+			<!-- Dark Editorial Obsidian (Pure Near-Black with subtle depth, no purple slime) -->
+			<div class="h-full w-full bg-[#0A0B0E] relative overflow-hidden">
+				<!-- Ultra-subtle architectural vignette -->
 				<div
-					class="absolute -top-[20%] -left-[10%] h-[75vw] w-[75vw] rounded-full bg-gradient-to-br from-[#6C5CE7]/45 via-[#8C7AE6]/35 to-transparent blur-[110px]"
-				></div>
-				<div
-					class="absolute top-[20%] -right-[15%] h-[75vw] w-[75vw] rounded-full bg-gradient-to-bl from-[#FD79A8]/35 via-[#9B51E0]/30 to-transparent blur-[120px]"
-				></div>
-				<div
-					class="absolute -bottom-[20%] left-[15%] h-[70vw] w-[70vw] rounded-full bg-gradient-to-tr from-[#3B82F6]/35 via-[#6366F1]/30 to-transparent blur-[120px]"
+					class="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 h-[75vw] w-[75vw] rounded-full bg-[#12141C]/35 blur-[140px]"
 				></div>
 			</div>
 		{:else if activeWallpaper === 'dark-midnight'}
-			<!-- Dark Velvet Midnight & Plum -->
-			<div
-				class="h-full w-full bg-gradient-to-tr from-[#0B0C14] via-[#151324] to-[#0C1220] relative"
-			>
+			<!-- Stealth Titanium Dark Slate -->
+			<div class="h-full w-full bg-[#080A10] relative overflow-hidden">
 				<div
-					class="absolute top-[10%] left-[10%] h-[65vw] w-[65vw] rounded-full bg-gradient-to-r from-[#4A154B]/22 to-[#3B3B98]/18 blur-[130px]"
-				></div>
-				<div
-					class="absolute bottom-[5%] right-[10%] h-[60vw] w-[60vw] rounded-full bg-gradient-to-l from-[#1B1464]/25 to-[#5758BB]/15 blur-[120px]"
+					class="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 h-[70vw] w-[70vw] rounded-full bg-[#0E131F]/40 blur-[130px]"
 				></div>
 			</div>
 		{:else if activeWallpaper === 'dark-emerald'}
-			<!-- Dark Emerald & Twilight Slate -->
-			<div
-				class="h-full w-full bg-gradient-to-br from-[#091418] via-[#0E1F24] to-[#071013] relative"
-			>
+			<!-- Cybernetic Deep Slate -->
+			<div class="h-full w-full bg-[#070D0E] relative overflow-hidden">
 				<div
-					class="absolute -top-[10%] right-[10%] h-[70vw] w-[70vw] rounded-full bg-gradient-to-b from-[#00B894]/18 to-[#0984E3]/12 blur-[140px]"
-				></div>
-				<div
-					class="absolute bottom-[10%] left-[5%] h-[60vw] w-[60vw] rounded-full bg-gradient-to-tr from-[#00CEC9]/15 to-transparent blur-[120px]"
+					class="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 h-[70vw] w-[70vw] rounded-full bg-[#0B171A]/40 blur-[130px]"
 				></div>
 			</div>
-		{:else if activeWallpaper === 'light-pastel'}
-			<!-- Reference Light: Opera One Palette (Lavender, Sky Blue, Soft Rose) -->
-			<div
-				class="h-full w-full bg-gradient-to-br from-[#E8EDF9] via-[#E2E6F8] to-[#E9DEF5] relative"
-			>
+		{:else if activeWallpaper === 'light-clean'}
+			<!-- Clean Editorial Paper Light -->
+			<div class="h-full w-full bg-[#F8F9FA] relative overflow-hidden">
 				<div
-					class="absolute -top-[15%] left-[5%] h-[75vw] w-[75vw] rounded-full bg-gradient-to-br from-[#BAC8FF]/50 via-[#D0BFFF]/45 to-transparent blur-[110px]"
-				></div>
-				<div
-					class="absolute top-[25%] -right-[15%] h-[75vw] w-[75vw] rounded-full bg-gradient-to-bl from-[#FCC2D7]/40 via-[#E599F7]/30 to-transparent blur-[120px]"
-				></div>
-				<div
-					class="absolute -bottom-[15%] left-[20%] h-[65vw] w-[65vw] rounded-full bg-gradient-to-tr from-[#A5D8FF]/45 via-[#B197FC]/35 to-transparent blur-[130px]"
+					class="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 h-[70vw] w-[70vw] rounded-full bg-[#E5E7EB]/40 blur-[120px]"
 				></div>
 			</div>
 		{:else if activeWallpaper === 'light-breeze'}
-			<!-- Light Azure Sky & Clean Mint -->
-			<div
-				class="h-full w-full bg-gradient-to-b from-[#E7F5FF] via-[#E6FCF5] to-[#F3F0FF] relative"
-			>
+			<!-- Architectural Cool Light -->
+			<div class="h-full w-full bg-[#F5F5F7] relative overflow-hidden">
 				<div
-					class="absolute -top-[10%] left-[20%] h-[70vw] w-[70vw] rounded-full bg-[#74C0FC]/35 blur-[120px]"
-				></div>
-				<div
-					class="absolute bottom-[10%] right-[15%] h-[65vw] w-[65vw] rounded-full bg-[#63E6BE]/30 blur-[130px]"
-				></div>
-			</div>
-		{:else if activeWallpaper === 'light-golden'}
-			<!-- Light Champagne & Warm Peach -->
-			<div
-				class="h-full w-full bg-gradient-to-tr from-[#FFF4E6] via-[#FFF0F6] to-[#F8F0FC] relative"
-			>
-				<div
-					class="absolute top-[10%] right-[10%] h-[70vw] w-[70vw] rounded-full bg-[#FFD8A8]/45 blur-[130px]"
-				></div>
-				<div
-					class="absolute bottom-[5%] left-[10%] h-[65vw] w-[65vw] rounded-full bg-[#FFC9C9]/35 blur-[120px]"
+					class="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 h-[70vw] w-[70vw] rounded-full bg-[#E0E2EC]/45 blur-[120px]"
 				></div>
 			</div>
 		{/if}
@@ -138,8 +101,7 @@
 	<!-- Subtle WCAG AA Contrast Scrim -->
 	<div
 		class={`absolute inset-0 transition-opacity duration-300 ${
-			theme === 'dark' ? 'bg-black/20' : 'bg-white/20'
+			theme === 'dark' ? 'bg-black/15' : 'bg-white/10'
 		}`}
 	></div>
 </div>
-

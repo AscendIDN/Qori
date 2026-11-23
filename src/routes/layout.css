@@ -27,78 +27,78 @@
 }
 
 :root {
-	/* Dark Theme Tokens (Default) - Chrome-like Unified Tab & Frosted Glass */
-	--bg-chrome: rgba(18, 20, 34, 0.52);
-	--chrome-surface: #1E2032;
-	--chrome-tabstrip: rgba(14, 16, 26, 0.70);
-	--chrome-urlbar: rgba(14, 16, 26, 0.55);
-	--surface: #1C1E2C;
-	--surface-hover: #26293B;
-	--surface-glass: rgba(24, 26, 42, 0.60);
-	--text: #F2F3F8;
-	--text-dim: #A3A7BC;
-	--text-faint: #676B82;
-	--accent: #8B7BFF;
-	--accent-hover: #9E91FF;
-	--accent-soft: rgba(139, 123, 255, 0.18);
+	/* Dark Editorial Tokens (Default) - Pure Obsidian, Titanium Slate, Hairline Borders */
+	--bg-chrome: rgba(13, 14, 18, 0.85);
+	--chrome-surface: #111217;
+	--chrome-tabstrip: rgba(9, 10, 13, 0.90);
+	--chrome-urlbar: rgba(19, 21, 28, 0.80);
+	--surface: #13151C;
+	--surface-hover: #1C1F28;
+	--surface-glass: rgba(17, 19, 25, 0.75);
+	--text: #F4F4F6;
+	--text-dim: #9CA3AF;
+	--text-faint: #52525B;
+	--accent: #2563EB;
+	--accent-hover: #1D4ED8;
+	--accent-soft: rgba(37, 99, 235, 0.12);
 	--border: rgba(255, 255, 255, 0.08);
 	--border-strong: rgba(255, 255, 255, 0.16);
 
-	--radius-sm: 10px;
-	--radius-md: 14px;
-	--radius-lg: 18px;
+	--radius-sm: 8px;
+	--radius-md: 12px;
+	--radius-lg: 16px;
 	--radius-pill: 9999px;
 
-	--shadow-soft: 0 8px 30px rgba(0, 0, 0, 0.14);
-	--shadow-search: 0 16px 40px rgba(0, 0, 0, 0.22);
-	--shadow-popover: 0 20px 48px rgba(0, 0, 0, 0.35);
+	--shadow-soft: 0 4px 20px rgba(0, 0, 0, 0.35);
+	--shadow-search: 0 12px 36px rgba(0, 0, 0, 0.45);
+	--shadow-popover: 0 16px 40px rgba(0, 0, 0, 0.60);
 
 	/* Compatibility mappings */
-	--bg: #12131C;
-	--bg-deep: #0D0E16;
+	--bg: #0A0B0E;
+	--bg-deep: #060709;
 	--fg: var(--text);
 	--fg-dim: var(--text-dim);
 	--fg-faint: var(--text-faint);
 	--line: var(--border);
 	--line-strong: var(--border-strong);
-	--accent-blue: #8B7BFF;
-	--accent-purple: #8B7BFF;
+	--accent-blue: #2563EB;
+	--accent-purple: #2563EB;
 	--font-display: 'Plus Jakarta Sans', sans-serif;
 	--font-body: 'Plus Jakarta Sans', sans-serif;
 }
 
 [data-theme='light'] {
-	/* Light Theme Tokens - Chrome-like Unified Tab & Frosted Glass */
-	--bg-chrome: rgba(240, 243, 252, 0.58);
+	/* Clean Minimalist Editorial Light */
+	--bg-chrome: rgba(248, 249, 250, 0.85);
 	--chrome-surface: #FFFFFF;
-	--chrome-tabstrip: rgba(225, 230, 242, 0.75);
-	--chrome-urlbar: rgba(240, 243, 250, 0.90);
+	--chrome-tabstrip: rgba(240, 242, 245, 0.90);
+	--chrome-urlbar: rgba(243, 244, 246, 0.95);
 	--surface: #FFFFFF;
-	--surface-hover: #F2F4FB;
-	--surface-glass: rgba(255, 255, 255, 0.65);
-	--text: #1B1D2A;
-	--text-dim: #5E6275;
-	--text-faint: #8E93A6;
-	--accent: #5B3DF5;
-	--accent-hover: #4C2EE0;
-	--accent-soft: rgba(91, 61, 245, 0.12);
-	--border: rgba(20, 22, 40, 0.08);
-	--border-strong: rgba(20, 22, 40, 0.16);
+	--surface-hover: #F3F4F6;
+	--surface-glass: rgba(255, 255, 255, 0.80);
+	--text: #111827;
+	--text-dim: #4B5563;
+	--text-faint: #9CA3AF;
+	--accent: #1D4ED8;
+	--accent-hover: #1E40AF;
+	--accent-soft: rgba(29, 78, 216, 0.10);
+	--border: rgba(0, 0, 0, 0.08);
+	--border-strong: rgba(0, 0, 0, 0.16);
 
-	--shadow-soft: 0 8px 30px rgba(18, 22, 40, 0.08);
-	--shadow-search: 0 14px 38px rgba(91, 61, 245, 0.10);
-	--shadow-popover: 0 18px 46px rgba(18, 22, 40, 0.16);
+	--shadow-soft: 0 4px 20px rgba(0, 0, 0, 0.05);
+	--shadow-search: 0 10px 30px rgba(0, 0, 0, 0.08);
+	--shadow-popover: 0 16px 40px rgba(0, 0, 0, 0.12);
 
 	/* Compatibility mappings */
-	--bg: #F4F6FC;
-	--bg-deep: #E7EAF4;
+	--bg: #FAFAFA;
+	--bg-deep: #F3F4F6;
 	--fg: var(--text);
 	--fg-dim: var(--text-dim);
 	--fg-faint: var(--text-faint);
 	--line: var(--border);
 	--line-strong: var(--border-strong);
-	--accent-blue: #5B3DF5;
-	--accent-purple: #5B3DF5;
+	--accent-blue: #1D4ED8;
+	--accent-purple: #1D4ED8;
 }
 
 /* Base HTML & Body */
@@ -110,11 +110,13 @@ body {
 	height: 100%;
 	font-family: 'Plus Jakarta Sans', 'Inter', -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
 	color: var(--text);
-	background-color: var(--surface);
+	background-color: var(--bg);
 	user-select: none;
 	-webkit-font-smoothing: antialiased;
 	-moz-osx-font-smoothing: grayscale;
 	overflow: hidden;
+	border: none;
+	outline: none;
 }
 
 /* Glassmorphism chrome utilities */

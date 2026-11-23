@@ -43,6 +43,10 @@ pub fn run() {
             // Seed initial source & demo documents if none exist
             seed_initial_data(&db, &index);
 
+            if let Some(window) = app.get_webview_window("main") {
+                window.set_shadow(false).ok();
+            }
+
             app.manage(AppState { db, index });
             Ok(())
         })

@@ -110,7 +110,7 @@
 					isExpanded ? 'px-3 py-2 text-xs font-semibold' : 'h-9 w-9 justify-center mx-auto'
 				} ${
 					activePage === 'search'
-						? 'bg-[var(--accent)] text-white shadow-sm shadow-[var(--accent)]/25'
+						? 'bg-white/15 text-white border border-white/20 shadow-xs'
 						: 'text-[var(--text-dim)] hover:text-[var(--text)] hover:bg-white/10'
 				}`}
 				title="Start Page"
