@@ -59,10 +59,14 @@ impl SemanticClient {
             .build()
             .unwrap_or_default();
 
+        // Use 127.0.0.1 instead of localhost so Windows skips 300ms IPv6 [::1] SYN fallback
+        let normalized_ollama = ollama_url.replace("://localhost", "://127.0.0.1");
+        let normalized_searxng = searxng_url.replace("://localhost", "://127.0.0.1");
+
         Self {
             client,
-            ollama_url,
-            searxng_url,
+            ollama_url: normalized_ollama,
+            searxng_url: normalized_searxng,
         }
     }
 
@@ -72,7 +76,7 @@ impl SemanticClient {
         match self
             .client
             .get(&url)
-            .timeout(Duration::from_millis(1500))
+            .timeout(Duration::from_millis(600))
             .send()
             .await
         {
@@ -167,8 +171,8 @@ impl SemanticClient {
             .await
     }
 
-    /// Queries SearXNG with category filtering, engine prioritization (Brave & DuckDuckGo),
-    /// en-US language lock, and automatic public privacy instance fallback.
+    /// Queries configured local or custom SearXNG instance if available, failing fast when offline
+    /// so the live web metasearch engine can respond without multi-second delays.
     pub async fn search_searxng_with_fallback(
         &self,
         query: &str,
@@ -186,9 +190,18 @@ impl SemanticClient {
             encoded_q, encoded_cat, encoded_eng
         );
 
-        // Tier 1: Try configured local or custom URL (e.g. Docker at http://localhost:8888)
-        let primary_url = format!("{}/search?{}", self.searxng_url.trim_end_matches('/'), query_params);
-        if let Ok(resp) = self.client.get(&primary_url).timeout(Duration::from_millis(2500)).send().await {
+        let primary_url = format!(
+            "{}/search?{}",
+            self.searxng_url.trim_end_matches('/'),
+            query_params
+        );
+        if let Ok(resp) = self
+            .client
+            .get(&primary_url)
+            .timeout(Duration::from_millis(900))
+            .send()
+            .await
+        {
             if resp.status().is_success() {
                 if let Ok(data) = resp.json::<SearxngResponse>().await {
                     if !data.results.is_empty() {
@@ -198,44 +211,7 @@ impl SemanticClient {
             }
         }
 
-        // Tier 2: Public Privacy Instances Pool (Seamless auto-fallback when Docker is offline)
-        let public_instances = [
-            "https://searx.be",
-            "https://priv.au",
-            "https://search.ononoki.org",
-            "https://baresearch.org",
-            "https://search.sapti.me",
-        ];
-
-        for instance in public_instances {
-            let instance_url = format!("{}/search?{}", instance, query_params);
-            if let Ok(resp) = self.client.get(&instance_url).timeout(Duration::from_millis(3500)).send().await {
-                if resp.status().is_success() {
-                    if let Ok(data) = resp.json::<SearxngResponse>().await {
-                        if !data.results.is_empty() {
-                            return Ok(data.results);
-                        }
-                    }
-                }
-            }
-        }
-
-        // Tier 2b: Relaxed query without engine restriction if specific engines failed
-        let relaxed_params = format!("q={}&categories={}&language=en-US&format=json", encoded_q, encoded_cat);
-        for instance in public_instances.iter().take(3) {
-            let instance_url = format!("{}/search?{}", instance, relaxed_params);
-            if let Ok(resp) = self.client.get(&instance_url).timeout(Duration::from_millis(3000)).send().await {
-                if resp.status().is_success() {
-                    if let Ok(data) = resp.json::<SearxngResponse>().await {
-                        if !data.results.is_empty() {
-                            return Ok(data.results);
-                        }
-                    }
-                }
-            }
-        }
-
-        Err("No results from SearXNG instances".to_string())
+        Err("Local SearXNG instance unavailable".to_string())
     }
 }
 

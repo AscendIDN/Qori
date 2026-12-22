@@ -7,7 +7,7 @@
 	import StartPage from '../lib/components/StartPage.svelte';
 	import ResultsScreen from '../lib/components/ResultsScreen.svelte';
 	import SettingsScreen from '../lib/components/SettingsScreen.svelte';
-	import WebTabScreen from '../lib/components/WebTabScreen.svelte';
+	import WebTabScreen, { clearAppliedNavSeq } from '../lib/components/WebTabScreen.svelte';
 	import CommandPalette from '../lib/components/CommandPalette.svelte';
 	import ManualDocModal from '../lib/components/ManualDocModal.svelte';
 	import type {
@@ -37,10 +37,16 @@
 	// Modals & Panels
 	let isCommandPaletteOpen = $state(false);
 	let isManualModalOpen = $state(false);
+	let isNavbarOverlayOpen = $state(false);
+	let isAnyOverlayOpen = $derived(
+		isCommandPaletteOpen || isManualModalOpen || isNavbarOverlayOpen
+	);
+	let nextNavSeq = 1;
 
 	// Search State
 	let currentQuery = $state('');
 	let currentMode = $state<SearchMode>('hybrid');
+	let currentCategory = $state<'general' | 'images' | 'videos' | 'news'>('general');
 	let searchModeUsed = $state<string>('hybrid');
 	let searchFallback = $state<string | null>(null);
 	let searchResults = $state<DocumentItem[]>([]);
@@ -68,6 +74,7 @@
 	async function handleSearch(query: string, mode: SearchMode, filter?: SearchFilter) {
 		currentQuery = query;
 		currentMode = mode;
+		currentCategory = filter?.category ?? 'general';
 		const cur = tabs.find((t) => t.id === activeTabId);
 		if (cur) {
 			cur.query = query;
@@ -109,10 +116,15 @@
 	}
 
 	function handleCloseTab(id: string) {
+		clearAppliedNavSeq(id);
+		api.webtabClose(id);
+
 		if (tabs.length === 1) {
 			tabs[0].title = 'Start Page';
 			tabs[0].page = 'search';
 			tabs[0].query = '';
+			tabs[0].url = undefined;
+			tabs[0].isLoadingWeb = false;
 			currentQuery = '';
 			return;
 		}
@@ -140,10 +152,13 @@
 		if (page === 'search') {
 			const cur = tabs.find((t) => t.id === activeTabId);
 			if (cur) {
+				clearAppliedNavSeq(cur.id);
+				api.webtabClose(cur.id);
 				cur.page = 'search';
 				cur.title = 'Start Page';
 				cur.query = '';
 				cur.url = undefined;
+				cur.isLoadingWeb = false;
 				currentQuery = '';
 			}
 		} else {
@@ -152,19 +167,81 @@
 	}
 
 	function handleOpenUrl(url: string, title?: string) {
+		const seq = ++nextNavSeq;
 		const cur = tabs.find((t) => t.id === activeTabId);
 		if (cur) {
+			if (cur.page === 'results' || cur.page === 'search') {
+				cur.returnPage = cur.page;
+				cur.returnQuery = cur.query;
+			}
 			cur.page = 'web';
 			cur.url = url;
 			cur.title = title || url;
 			cur.query = url;
+			cur.isLoadingWeb = true;
+			cur.navSeq = seq;
 			currentQuery = url;
 		} else {
 			const newId = 'tab-' + Date.now();
-			tabs = [...tabs, { id: newId, title: title || url, page: 'web', query: url, url }];
+			tabs = [
+				...tabs,
+				{
+					id: newId,
+					title: title || url,
+					page: 'web',
+					query: url,
+					url,
+					isLoadingWeb: true,
+					navSeq: seq
+				}
+			];
 			activeTabId = newId;
 			currentQuery = url;
 		}
+	}
+
+	function handleOpenUrlInNewTab(url: string, title?: string) {
+		const seq = ++nextNavSeq;
+		const newId = 'tab-' + Date.now();
+		let hostTitle = title || url;
+		if (!title) {
+			try {
+				hostTitle = new URL(url).hostname.replace(/^www\./, '');
+			} catch {
+				hostTitle = url;
+			}
+		}
+		tabs = [
+			...tabs,
+			{
+				id: newId,
+				title: hostTitle,
+				page: 'web',
+				query: url,
+				url,
+				returnPage: activeTab.page === 'results' ? 'results' : 'search',
+				returnQuery: activeTab.page === 'results' ? activeTab.query : '',
+				isLoadingWeb: true,
+				navSeq: seq
+			}
+		];
+		activeTabId = newId;
+		currentQuery = url;
+	}
+
+	function handleExitWebTab() {
+		const cur = tabs.find((t) => t.id === activeTabId);
+		if (!cur) return;
+		clearAppliedNavSeq(cur.id);
+		api.webtabClose(cur.id);
+		const targetPage = cur.returnPage === 'results' && searchResults.length > 0 ? 'results' : 'search';
+		const restoredQuery = targetPage === 'results' ? (cur.returnQuery ?? '') : '';
+		cur.page = targetPage;
+		cur.url = undefined;
+		cur.isLoadingWeb = false;
+		cur.query = restoredQuery;
+		cur.title = targetPage === 'results' && restoredQuery ? restoredQuery : 'Start Page';
+		currentQuery = restoredQuery;
 	}
 
 	function handleCommandNavigate(screen: 'search' | 'library' | 'sources' | 'settings') {
@@ -185,9 +262,79 @@
 		}
 	}
 
+	// Ensure native child webviews are always hidden whenever active screen is not 'web'
+	$effect(() => {
+		if (activeTab.page !== 'web') {
+			api.webtabHideAll();
+		}
+	});
+
 	onMount(() => {
 		loadInitialStats();
 		document.documentElement.setAttribute('data-theme', theme);
+
+		let unlistenLoad: (() => void) | null = null;
+		let unlistenTitle: (() => void) | null = null;
+		let unlistenPopup: (() => void) | null = null;
+
+		if (api.isTauri()) {
+			import('@tauri-apps/api/event')
+				.then(async ({ listen }) => {
+					unlistenLoad = await listen<{ tab_id: string; url: string; loading: boolean }>(
+						'webtab-page-load',
+						(event) => {
+							const { tab_id, url, loading } = event.payload;
+							const t = tabs.find((item) => item.id === tab_id);
+							if (!t) return;
+							t.isLoadingWeb = loading;
+							if (url && (url.startsWith('http://') || url.startsWith('https://'))) {
+								t.url = url;
+								if (t.page === 'web') {
+									t.query = url;
+									if (t.id === activeTabId) {
+										currentQuery = url;
+									}
+								}
+							}
+						}
+					);
+
+					unlistenTitle = await listen<{
+						tab_id: string;
+						title: string;
+						url?: string | null;
+					}>('webtab-title-changed', (event) => {
+						const { tab_id, title, url } = event.payload;
+						const t = tabs.find((item) => item.id === tab_id);
+						if (!t) return;
+						if (title && title.trim().length > 0 && t.page === 'web') {
+							t.title = title.trim();
+						}
+						if (url && (url.startsWith('http://') || url.startsWith('https://'))) {
+							t.url = url;
+							if (t.page === 'web') {
+								t.query = url;
+								if (t.id === activeTabId) {
+									currentQuery = url;
+								}
+							}
+						}
+					});
+
+					unlistenPopup = await listen<{ url: string }>('webtab-new-window', (event) => {
+						if (event.payload?.url) {
+							handleOpenUrlInNewTab(event.payload.url);
+						}
+					});
+				})
+				.catch((err) => console.warn('Failed to attach webtab event listeners:', err));
+		}
+
+		return () => {
+			unlistenLoad?.();
+			unlistenTitle?.();
+			unlistenPopup?.();
+		};
 	});
 </script>
 
@@ -226,14 +373,16 @@
 			onOpenCommandPalette={() => (isCommandPaletteOpen = true)}
 		/>
 
-		<!-- Nav Bar: Navigation Buttons, Purple VPN Badge, Search Field, Tools & Hamburger Menu -->
+		<!-- Nav Bar: Navigation Buttons, VPN Badge, Search Field, Tools & Hamburger Menu -->
 		<Navbar
 			bind:tabs
 			bind:activeTabId
 			bind:query={currentQuery}
+			bind:isOverlayOpen={isNavbarOverlayOpen}
 			mode={currentMode}
-			isLoading={isSearching}
+			isLoading={isSearching || Boolean(activeTab.page === 'web' && activeTab.isLoadingWeb)}
 			onSearch={handleSearch}
+			onOpenUrl={handleOpenUrl}
 			onNewTab={handleNewTab}
 			onOpenSettings={handleOpenSettings}
 			bind:theme
@@ -242,7 +391,7 @@
 		<!-- Main Content Area: Seamless over wallpaper without enclosing card -->
 		<main class="relative flex-1 min-h-0 overflow-y-auto overflow-x-hidden no-scrollbar">
 			{#key activeTab.id + '-' + activeTab.page}
-				<div class="screen-wipe min-h-full">
+				<div class={activeTab.page === 'web' ? 'min-h-full' : 'screen-wipe min-h-full'}>
 					{#if activeTab.page === 'search'}
 						<StartPage
 							onSearch={handleSearch}
@@ -254,6 +403,7 @@
 							results={searchResults}
 							query={currentQuery}
 							mode={currentMode}
+							category={currentCategory}
 							modeUsed={searchModeUsed}
 							fallbackMessage={searchFallback}
 							durationMs={searchDurationMs}
@@ -275,9 +425,13 @@
 						/>
 					{:else if activeTab.page === 'web' && activeTab.url}
 						<WebTabScreen
+							tabId={activeTab.id}
 							url={activeTab.url}
 							title={activeTab.title}
-							onClose={() => handleSidebarSelectPage('search')}
+							isLoading={Boolean(activeTab.isLoadingWeb)}
+							navSeq={activeTab.navSeq ?? 0}
+							occluded={isAnyOverlayOpen}
+							onClose={handleExitWebTab}
 						/>
 					{/if}
 				</div>

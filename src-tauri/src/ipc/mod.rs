@@ -214,8 +214,8 @@ pub async fn search(
                 Ok(docs)
             }
             _ => {
-                // Tier 3 Fallback: Live web scraper (Bing/Wikipedia)
-                crate::search::search_live_web(q_trimmed).await
+                // Tier 2 Fallback: Direct live web & media metasearch (Yahoo / Bing Videos & News / Wikimedia)
+                crate::search::search_live_web_category(q_trimmed, category_param).await
             }
         }
     };
@@ -234,8 +234,6 @@ pub async fn search(
         "semantic" => {
             let is_ollama_alive = semantic_client.is_ollama_alive().await;
             if !is_ollama_alive {
-                // USER SPECIFIED REQUIREMENT:
-                // jika user tidak punya ai olama pada lokal komputer maka system menggunakan alt Keyword-Based
                 mode_used = "keyword".to_string();
                 fallback_message = Some(
                     "Ollama AI tidak terdeteksi di komputer lokal. Menggunakan pencarian berbasis Kata Kunci (Keyword-based)."
@@ -335,72 +333,84 @@ pub async fn search(
             }
         }
         "hybrid" => {
-            let is_ollama_alive = semantic_client.is_ollama_alive().await;
-            if !is_ollama_alive {
-                mode_used = "keyword".to_string();
-                fallback_message = Some(
-                    "Ollama AI tidak terdeteksi di komputer lokal. Mode Hybrid dialihkan ke pencarian Kata Kunci (Keyword-based)."
-                        .to_string(),
-                );
-                documents = run_tantivy(&state)?;
+            // For media tabs (Images, Videos, News), query live web media directly
+            if category_param != "general" {
+                documents = run_web_engine().await.unwrap_or_default();
             } else {
-                // Run Tantivy for BM25 ranks
-                let tantivy_docs = run_tantivy(&state)?;
-                let bm25_ids: Vec<i64> = tantivy_docs.iter().map(|d| d.id).collect();
+                // 1. Gather local personal library matches (Tantivy BM25 + optional Ollama RRF if local docs exist)
+                let tantivy_docs = run_tantivy(&state).unwrap_or_default();
+                let has_local_corpus = state
+                    .db
+                    .get_all_document_texts()
+                    .map(|t| !t.is_empty())
+                    .unwrap_or(false);
 
-                // Run Vector Embedding
-                match semantic_client.get_embedding(q_trimmed, &embedding_model).await {
-                    Ok(query_vec) => {
-                        let all_embs = state
-                            .db
-                            .get_all_embeddings(&embedding_model)
-                            .unwrap_or_default();
+                let local_docs = if has_local_corpus && semantic_client.is_ollama_alive().await {
+                    let bm25_ids: Vec<i64> = tantivy_docs.iter().map(|d| d.id).collect();
+                    match semantic_client.get_embedding(q_trimmed, &embedding_model).await {
+                        Ok(query_vec) => {
+                            let all_embs = state
+                                .db
+                                .get_all_embeddings(&embedding_model)
+                                .unwrap_or_default();
 
-                        let mut scored: Vec<(i64, f32)> = all_embs
-                            .iter()
-                            .map(|(id, emb)| {
-                                (
-                                    *id,
-                                    crate::embed::cosine_similarity(&query_vec, emb),
-                                )
-                            })
-                            .filter(|(_, sim)| *sim > 0.12)
-                            .collect();
-                        scored.sort_by(|a, b| {
-                            b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal)
-                        });
-                        let vector_ids: Vec<i64> = scored.iter().map(|(id, _)| *id).collect();
+                            let mut scored: Vec<(i64, f32)> = all_embs
+                                .iter()
+                                .map(|(id, emb)| {
+                                    (
+                                        *id,
+                                        crate::embed::cosine_similarity(&query_vec, emb),
+                                    )
+                                })
+                                .filter(|(_, sim)| *sim > 0.12)
+                                .collect();
+                            scored.sort_by(|a, b| {
+                                b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal)
+                            });
+                            let vector_ids: Vec<i64> = scored.iter().map(|(id, _)| *id).collect();
 
-                        // Blend using Reciprocal Rank Fusion (RRF)
-                        let fused =
-                            crate::search::reciprocal_rank_fusion(&bm25_ids, &vector_ids, 60.0);
-                        let fused_ids: Vec<i64> = fused.iter().map(|(id, _)| *id).collect();
+                            let fused = crate::search::reciprocal_rank_fusion(
+                                &bm25_ids,
+                                &vector_ids,
+                                60.0,
+                            );
+                            let fused_ids: Vec<i64> = fused.iter().map(|(id, _)| *id).collect();
 
-                        let raw_docs = state
-                            .db
-                            .get_documents_by_ids(&fused_ids)
-                            .unwrap_or_default();
+                            let raw_docs = state
+                                .db
+                                .get_documents_by_ids(&fused_ids)
+                                .unwrap_or_default();
 
-                        let mut ordered_docs = Vec::new();
-                        for &(id, score) in &fused {
-                            if let Some(mut d) = raw_docs.iter().find(|d| d.id == id).cloned() {
-                                d.score = Some(score);
-                                let raw = if !d.description.is_empty() {
-                                    &d.description
-                                } else {
-                                    &d.title
-                                };
-                                d.snippet = Some(highlight_snippets(raw, &query_terms, 240));
-                                ordered_docs.push(d);
+                            let mut ordered_docs = Vec::new();
+                            for &(id, score) in &fused {
+                                if let Some(mut d) = raw_docs.iter().find(|d| d.id == id).cloned() {
+                                    d.score = Some(score);
+                                    let raw = if !d.description.is_empty() {
+                                        &d.description
+                                    } else {
+                                        &d.title
+                                    };
+                                    d.snippet = Some(highlight_snippets(raw, &query_terms, 240));
+                                    ordered_docs.push(d);
+                                }
                             }
+                            ordered_docs
                         }
-                        documents = ordered_docs;
+                        Err(_) => tantivy_docs,
                     }
-                    Err(_) => {
-                        // If embedding fails, return tantivy docs directly
-                        documents = tantivy_docs;
+                } else {
+                    tantivy_docs
+                };
+
+                // 2. Combine live web metasearch results with personal library results
+                let web_docs = run_web_engine().await.unwrap_or_default();
+                let mut combined = local_docs;
+                for w in web_docs {
+                    if !combined.iter().any(|d| d.url == w.url) {
+                        combined.push(w);
                     }
                 }
+                documents = combined;
             }
         }
         _ => {

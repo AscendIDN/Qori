@@ -13,7 +13,6 @@
 		ChevronLeft,
 		ChevronRight,
 		X,
-		Cpu,
 		Layers
 	} from 'lucide-svelte';
 	import type { BrowserTab } from '../types';
@@ -61,29 +60,8 @@
 		isExpanded ? 'w-[264px] px-3' : 'w-[64px] items-center px-2'
 	}`}
 >
-	<!-- Top Section: Logo & Primary Navigation -->
+	<!-- Top Section: Primary Navigation -->
 	<div class="flex flex-col gap-1.5 w-full">
-		<!-- Qori Logo Mark -->
-		<div class={`flex items-center ${isExpanded ? 'justify-start px-2' : 'justify-center'} h-9`}>
-			<button
-				onclick={() => onSelectPage('search')}
-				class="flex items-center gap-2.5 rounded-[var(--radius-sm)] focus-visible:outline-none"
-				title="Qori Home"
-			>
-				<img
-					src="/img/logo.png"
-					alt="QORI Logo"
-					class="h-7 w-7 rounded-[var(--radius-sm)] object-contain shadow-sm"
-				/>
-				{#if isExpanded}
-					<span class="font-extrabold tracking-tight text-sm text-[var(--text)]">QORI</span>
-				{/if}
-			</button>
-		</div>
-
-		<!-- Divider -->
-		<div class="h-[1px] bg-[var(--border)] my-0.5 w-full"></div>
-
 		<!-- Main Nav Items (Toggle, Start Page / Explorer, Bookmarks) -->
 		<div class="flex flex-col gap-1 w-full">
 			<!-- Sidebar Toggle Button (Chevron right placed directly above Explorer icon) -->
@@ -224,17 +202,6 @@
 				<span class="truncate">Settings</span>
 			{/if}
 		</button>
-
-		{#if isExpanded}
-			<!-- Memory Saver / Resource Meter Footer -->
-			<div class="mt-2 pt-2 border-t border-[var(--border)] px-2 flex items-center justify-between text-[11px] text-[var(--text-faint)]">
-				<div class="flex items-center gap-1.5">
-					<Cpu class="h-3 w-3 text-emerald-400" />
-					<span>128 MB RAM</span>
-				</div>
-				<span class="text-emerald-400 font-semibold text-[10px]">Optimal</span>
-			</div>
-		{/if}
 	</div>
 </aside>
 

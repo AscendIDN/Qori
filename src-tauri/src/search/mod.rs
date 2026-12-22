@@ -1,5 +1,4 @@
-use std::collections::HashMap;
-use base64::prelude::*;
+use std::collections::{HashMap, HashSet};
 use tantivy::query::{AllQuery, BooleanQuery, Occur, PhraseQuery, Query, RegexQuery, TermQuery};
 use tantivy::schema::{IndexRecordOption, Term};
 
@@ -196,26 +195,38 @@ pub fn build_tantivy_query(
     }
 }
 
+fn snap_char_floor(s: &str, mut idx: usize) -> usize {
+    if idx >= s.len() {
+        return s.len();
+    }
+    while idx > 0 && !s.is_char_boundary(idx) {
+        idx -= 1;
+    }
+    idx
+}
+
 pub fn highlight_snippets(text: &str, query_terms: &[String], max_len: usize) -> String {
     if text.is_empty() {
         return String::new();
     }
 
-    let lower_text = text.to_lowercase();
     let mut best_start = 0;
 
-    // Find the earliest match of any term
+    // Case-insensitive search directly against original UTF-8 byte positions
     for term in query_terms {
-        if term.is_empty() {
+        if term.len() < 2 {
             continue;
         }
-        if let Some(idx) = lower_text.find(term) {
-            best_start = idx.saturating_sub(60);
-            break;
+        let pattern = format!("(?i){}", regex::escape(term));
+        if let Ok(re) = regex::Regex::new(&pattern) {
+            if let Some(m) = re.find(text) {
+                best_start = snap_char_floor(text, m.start().saturating_sub(60));
+                break;
+            }
         }
     }
 
-    let end_index = (best_start + max_len).min(text.len());
+    let end_index = snap_char_floor(text, (best_start + max_len).min(text.len()));
     let slice = &text[best_start..end_index];
 
     let mut result = slice.to_string();
@@ -262,133 +273,629 @@ pub fn reciprocal_rank_fusion(
     fused
 }
 
-fn parse_bing_results(html: &str) -> Vec<crate::store::DocumentRecord> {
+fn percent_decode(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let (Some(hi), Some(lo)) = (
+                (bytes[i + 1] as char).to_digit(16),
+                (bytes[i + 2] as char).to_digit(16),
+            ) {
+                out.push(((hi << 4) | lo) as u8);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+pub fn decode_yahoo_redirect_url(raw_href: &str) -> String {
+    if let Some(pos) = raw_href.find("/RU=") {
+        let rest = &raw_href[pos + 4..];
+        let encoded_url = rest.split('/').next().unwrap_or(rest);
+        let decoded = percent_decode(encoded_url);
+        if decoded.starts_with("http://") || decoded.starts_with("https://") {
+            return decoded;
+        }
+    }
+    raw_href.to_string()
+}
+
+fn is_yahoo_internal_host(host: &str) -> bool {
+    let h = host.to_lowercase();
+    h == "yahoo.com" || h.ends_with(".yahoo.com")
+}
+
+fn collapse_whitespace(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn strip_html_tags(raw: &str) -> String {
+    let frag = scraper::Html::parse_fragment(raw);
+    collapse_whitespace(&frag.root_element().text().collect::<String>())
+}
+
+fn parse_yahoo_results(html: &str, query_terms: &[String]) -> Vec<crate::store::DocumentRecord> {
     let document = scraper::Html::parse_document(html);
-    let algo_sel = match scraper::Selector::parse("li.b_algo") {
+    let algo_sel = match scraper::Selector::parse("div.algo") {
         Ok(s) => s,
         Err(_) => return Vec::new(),
     };
-    let h2_a_sel = match scraper::Selector::parse("h2 a") {
+    let title_a_sel = match scraper::Selector::parse(".compTitle a[href]") {
         Ok(s) => s,
         Err(_) => return Vec::new(),
     };
-    let p_sel = match scraper::Selector::parse("p") {
-        Ok(s) => s,
-        Err(_) => return Vec::new(),
-    };
+    let h3_sel = scraper::Selector::parse("h3").ok();
+    let crumb_sel = scraper::Selector::parse("span.fc-obsidian, span.p-abs").ok();
+    let snippet_sel = scraper::Selector::parse(".compText p, .compText").ok();
+    let sitelink_sel = scraper::Selector::parse(".compList a[href]").ok();
 
     let mut results = Vec::new();
-    for (idx, item) in document.select(&algo_sel).enumerate() {
-        let a = match item.select(&h2_a_sel).next() {
-            Some(a) => a,
+    let mut seen_urls = HashSet::new();
+
+    for item in document.select(&algo_sel) {
+        let a = match item.select(&title_a_sel).next() {
+            Some(el) => el,
             None => continue,
         };
 
-        let title = a.text().collect::<String>().trim().to_string();
         let raw_href = match a.value().attr("href") {
-            Some(h) if !h.is_empty() => h.to_string(),
+            Some(h) if !h.is_empty() => h,
             _ => continue,
         };
 
-        let real_url = if let Some(pos) = raw_href.find("&u=") {
-            let rest = &raw_href[pos + 3..];
-            let token = rest.split('&').next().unwrap_or(rest);
-            if let Some(b64_part) = token.strip_prefix("a1") {
-                let mut padded = b64_part.to_string();
-                while padded.len() % 4 != 0 {
-                    padded.push('=');
-                }
-                match BASE64_STANDARD.decode(&padded) {
-                    Ok(bytes) => String::from_utf8(bytes).unwrap_or(raw_href),
-                    Err(_) => raw_href,
-                }
-            } else {
-                raw_href
-            }
-        } else {
-            raw_href
+        let real_url = decode_yahoo_redirect_url(raw_href);
+        let parsed_url = match url::Url::parse(&real_url) {
+            Ok(u) if u.scheme() == "http" || u.scheme() == "https" => u,
+            _ => continue,
         };
 
-        let snippet = item
-            .select(&p_sel)
-            .next()
-            .map(|p| p.text().collect::<String>().trim().to_string())
+        let domain = match parsed_url.host_str() {
+            Some(h) if !is_yahoo_internal_host(h) => h.to_string(),
+            _ => continue,
+        };
+
+        if !seen_urls.insert(real_url.clone()) {
+            continue;
+        }
+
+        // Extract clean title without glued inline URL breadcrumbs
+        let mut title = a
+            .value()
+            .attr("aria-label")
+            .map(collapse_whitespace)
             .unwrap_or_default();
 
-        let domain = url::Url::parse(&real_url)
-            .ok()
-            .and_then(|u| u.host_str().map(|s| s.to_string()))
-            .unwrap_or_else(|| "WEB".to_string());
+        if title.is_empty() {
+            if let Some(ref h3_s) = h3_sel {
+                if let Some(h3) = item.select(h3_s).next() {
+                    let full_h3 = collapse_whitespace(&h3.text().collect::<String>());
+                    let crumb = crumb_sel
+                        .as_ref()
+                        .and_then(|cs| h3.select(cs).next())
+                        .map(|c| collapse_whitespace(&c.text().collect::<String>()))
+                        .unwrap_or_default();
+                    title = if !crumb.is_empty() && full_h3.starts_with(&crumb) {
+                        full_h3[crumb.len()..].trim().to_string()
+                    } else {
+                        full_h3
+                    };
+                }
+            }
+        }
 
+        if title.is_empty() {
+            title = collapse_whitespace(&a.text().collect::<String>());
+        }
+        if title.is_empty() {
+            continue;
+        }
+
+        let raw_snippet = snippet_sel
+            .as_ref()
+            .and_then(|ss| item.select(ss).next())
+            .map(|p| collapse_whitespace(&p.text().collect::<String>()))
+            .unwrap_or_default();
+
+        let highlighted = if !raw_snippet.is_empty() {
+            Some(highlight_snippets(&raw_snippet, query_terms, 240))
+        } else {
+            None
+        };
+
+        // Extract inline sitelinks if present
+        let mut sub_pages = Vec::new();
+        if let Some(ref sl_s) = sitelink_sel {
+            for sa in item.select(sl_s) {
+                if let Some(shref) = sa.value().attr("href") {
+                    let surl = decode_yahoo_redirect_url(shref);
+                    if let Ok(su) = url::Url::parse(&surl) {
+                        if let Some(shost) = su.host_str() {
+                            if !is_yahoo_internal_host(shost) && surl != real_url {
+                                let stitle = collapse_whitespace(&sa.text().collect::<String>());
+                                if !stitle.is_empty()
+                                    && !sub_pages
+                                        .iter()
+                                        .any(|b: &crate::store::SubPageBranch| b.url == surl)
+                                {
+                                    sub_pages.push(crate::store::SubPageBranch {
+                                        title: stitle,
+                                        url: surl,
+                                        snippet: None,
+                                    });
+                                    if sub_pages.len() >= 6 {
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        let idx = results.len();
         results.push(crate::store::DocumentRecord {
             id: (idx + 1) as i64,
             source_id: 0,
             url: real_url,
             title,
-            description: snippet.clone(),
+            description: raw_snippet.clone(),
             content_hash: String::new(),
             lang: "en".to_string(),
-            word_count: snippet.split_whitespace().count() as i64,
+            word_count: raw_snippet.split_whitespace().count() as i64,
             fetched_at: chrono::Utc::now().to_rfc3339(),
             pinned: false,
             tags: vec!["Web".to_string(), domain.clone()],
-            snippet: if snippet.is_empty() { None } else { Some(snippet) },
+            snippet: highlighted,
             score: Some(1.0 / (idx as f32 + 1.0)),
             source_kind: Some("web".to_string()),
             source_label: Some(domain),
-            sub_pages: Vec::new(),
+            sub_pages,
             thumbnail: None,
             img_src: None,
             published_date: None,
-            engine: None,
+            engine: Some("Yahoo".to_string()),
         });
     }
 
     results
 }
 
-fn extract_nav_links_from_html(
-    html: &str,
-    base_url: &url::Url,
-    base_domain: &str,
-) -> Vec<(String, String)> {
-    let doc = scraper::Html::parse_document(html);
-    let a_sel = match scraper::Selector::parse("a") {
+fn parse_bing_videos(html: &str) -> Vec<crate::store::DocumentRecord> {
+    let document = scraper::Html::parse_document(html);
+    let vrhm_sel = match scraper::Selector::parse("[vrhm]") {
         Ok(s) => s,
         Err(_) => return Vec::new(),
     };
 
-    let mut links = Vec::new();
-    for a in doc.select(&a_sel) {
-        if let Some(href) = a.value().attr("href") {
-            let text = a.text().collect::<String>().trim().to_string();
-            if text.len() >= 3
-                && text.len() <= 32
-                && !href.starts_with('#')
-                && !href.starts_with("javascript:")
-                && !href.starts_with("mailto:")
-            {
-                if let Ok(abs_url) = base_url.join(href) {
-                    let abs_str = abs_url.to_string();
-                    if let Some(abs_host) = abs_url.host_str() {
-                        if abs_host.to_lowercase().contains(base_domain)
-                            && abs_str != base_url.as_str()
-                        {
-                            links.push((text, abs_str));
-                        }
-                    }
+    let mut results = Vec::new();
+    let mut seen_urls = HashSet::new();
+
+    for el in document.select(&vrhm_sel) {
+        let vrhm_raw = match el.value().attr("vrhm") {
+            Some(v) if !v.is_empty() => v,
+            _ => continue,
+        };
+
+        let json: serde_json::Value = match serde_json::from_str(vrhm_raw) {
+            Ok(v) => v,
+            Err(_) => continue,
+        };
+
+        let murl = json.get("murl").and_then(|v| v.as_str()).unwrap_or("");
+        let pgurl = json.get("pgurl").and_then(|v| v.as_str()).unwrap_or("");
+        let video_url = if murl.starts_with("http://") || murl.starts_with("https://") {
+            murl.to_string()
+        } else if pgurl.starts_with("http://") || pgurl.starts_with("https://") {
+            pgurl.to_string()
+        } else {
+            continue;
+        };
+
+        if !seen_urls.insert(video_url.clone()) {
+            continue;
+        }
+
+        let title = json
+            .get("vt")
+            .and_then(|v| v.as_str())
+            .map(collapse_whitespace)
+            .unwrap_or_default();
+        if title.is_empty() {
+            continue;
+        }
+
+        let thumb = json
+            .get("smturl")
+            .or_else(|| json.get("mmsturl"))
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_string());
+
+        let duration = json.get("du").and_then(|v| v.as_str()).unwrap_or("");
+        let channel = json
+            .get("capt")
+            .and_then(|c| c.get("crtnamemore"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+
+        let desc = match (!duration.is_empty(), !channel.is_empty()) {
+            (true, true) => format!("Durasi {} · {}", duration, channel),
+            (true, false) => format!("Durasi {}", duration),
+            (false, true) => channel.to_string(),
+            (false, false) => String::new(),
+        };
+
+        let domain = url::Url::parse(&video_url)
+            .ok()
+            .and_then(|u| u.host_str().map(|s| s.to_string()))
+            .unwrap_or_else(|| "Video".to_string());
+
+        let idx = results.len();
+        results.push(crate::store::DocumentRecord {
+            id: (idx + 1) as i64,
+            source_id: 0,
+            url: video_url,
+            title,
+            description: desc.clone(),
+            content_hash: String::new(),
+            lang: "en".to_string(),
+            word_count: desc.split_whitespace().count() as i64,
+            fetched_at: chrono::Utc::now().to_rfc3339(),
+            pinned: false,
+            tags: vec!["Video".to_string(), domain.clone()],
+            snippet: if desc.is_empty() { None } else { Some(desc) },
+            score: Some(1.0 / (idx as f32 + 1.0)),
+            source_kind: Some("web".to_string()),
+            source_label: Some(domain),
+            sub_pages: Vec::new(),
+            thumbnail: thumb.clone(),
+            img_src: thumb,
+            published_date: if duration.is_empty() {
+                None
+            } else {
+                Some(duration.to_string())
+            },
+            engine: Some("Videos".to_string()),
+        });
+    }
+
+    results
+}
+
+fn parse_bing_news(html: &str, query_terms: &[String]) -> Vec<crate::store::DocumentRecord> {
+    let document = scraper::Html::parse_document(html);
+    let card_sel = match scraper::Selector::parse("div.news-card, div.newscard") {
+        Ok(s) => s,
+        Err(_) => return Vec::new(),
+    };
+    let title_sel = match scraper::Selector::parse("a.title[href]") {
+        Ok(s) => s,
+        Err(_) => return Vec::new(),
+    };
+    let snippet_sel = scraper::Selector::parse(".snippet").ok();
+    let img_sel = scraper::Selector::parse("img").ok();
+
+    let mut results = Vec::new();
+    let mut seen_urls = HashSet::new();
+
+    for card in document.select(&card_sel) {
+        let a = match card.select(&title_sel).next() {
+            Some(el) => el,
+            None => continue,
+        };
+        let href = match a.value().attr("href") {
+            Some(h) if h.starts_with("http://") || h.starts_with("https://") => h.to_string(),
+            _ => continue,
+        };
+        if !seen_urls.insert(href.clone()) {
+            continue;
+        }
+
+        let title = collapse_whitespace(&a.text().collect::<String>());
+        if title.is_empty() {
+            continue;
+        }
+
+        let raw_snippet = snippet_sel
+            .as_ref()
+            .and_then(|ss| card.select(ss).next())
+            .map(|s| collapse_whitespace(&s.text().collect::<String>()))
+            .unwrap_or_default();
+
+        let thumb = img_sel
+            .as_ref()
+            .and_then(|is| card.select(is).next())
+            .and_then(|img| img.value().attr("src").or_else(|| img.value().attr("data-src")))
+            .map(|s| {
+                if s.starts_with("//") {
+                    format!("https:{}", s)
+                } else {
+                    s.to_string()
+                }
+            })
+            .filter(|s| s.starts_with("http"));
+
+        let domain = url::Url::parse(&href)
+            .ok()
+            .and_then(|u| u.host_str().map(|s| s.to_string()))
+            .unwrap_or_else(|| "News".to_string());
+
+        let highlighted = if !raw_snippet.is_empty() {
+            Some(highlight_snippets(&raw_snippet, query_terms, 240))
+        } else {
+            None
+        };
+
+        let idx = results.len();
+        results.push(crate::store::DocumentRecord {
+            id: (idx + 1) as i64,
+            source_id: 0,
+            url: href,
+            title,
+            description: raw_snippet.clone(),
+            content_hash: String::new(),
+            lang: "en".to_string(),
+            word_count: raw_snippet.split_whitespace().count() as i64,
+            fetched_at: chrono::Utc::now().to_rfc3339(),
+            pinned: false,
+            tags: vec!["News".to_string(), domain.clone()],
+            snippet: highlighted,
+            score: Some(1.0 / (idx as f32 + 1.0)),
+            source_kind: Some("web".to_string()),
+            source_label: Some(domain),
+            sub_pages: Vec::new(),
+            thumbnail: thumb.clone(),
+            img_src: thumb,
+            published_date: None,
+            engine: Some("News".to_string()),
+        });
+    }
+
+    results
+}
+
+async fn resolve_wikipedia_suggestion(api_client: &reqwest::Client, query: &str) -> Option<String> {
+    let encoded = urlencoding_encode(query);
+    let url = format!(
+        "https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch={}&srlimit=1&utf8=1&format=json",
+        encoded
+    );
+    let resp = api_client.get(&url).send().await.ok()?;
+    let json = resp.json::<serde_json::Value>().await.ok()?;
+    json.get("query")?
+        .get("searchinfo")?
+        .get("suggestion")?
+        .as_str()
+        .map(|s| s.to_string())
+}
+
+async fn search_wikimedia_images(
+    api_client: &reqwest::Client,
+    query: &str,
+) -> Vec<crate::store::DocumentRecord> {
+    async fn fetch_commons(
+        api_client: &reqwest::Client,
+        q: &str,
+    ) -> Vec<crate::store::DocumentRecord> {
+        let encoded = urlencoding_encode(q);
+        let url = format!(
+            "https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch={}&gsrnamespace=6&gsrlimit=24&prop=imageinfo&iiprop=url&iiurlwidth=640&format=json",
+            encoded
+        );
+        let resp = match api_client.get(&url).send().await {
+            Ok(r) if r.status().is_success() => r,
+            _ => return Vec::new(),
+        };
+        let json = match resp.json::<serde_json::Value>().await {
+            Ok(j) => j,
+            Err(_) => return Vec::new(),
+        };
+        let pages = match json
+            .get("query")
+            .and_then(|q| q.get("pages"))
+            .and_then(|p| p.as_object())
+        {
+            Some(p) => p,
+            None => return Vec::new(),
+        };
+
+        let mut docs = Vec::new();
+        for (_page_id, page_val) in pages {
+            let raw_title = page_val
+                .get("title")
+                .and_then(|t| t.as_str())
+                .unwrap_or_default();
+            let clean_title = raw_title
+                .strip_prefix("File:")
+                .unwrap_or(raw_title)
+                .rsplit_once('.')
+                .map(|(stem, _)| stem)
+                .unwrap_or(raw_title)
+                .replace('_', " ");
+
+            let info = page_val
+                .get("imageinfo")
+                .and_then(|arr| arr.as_array())
+                .and_then(|arr| arr.first());
+
+            if let Some(info) = info {
+                let full_url = info.get("url").and_then(|u| u.as_str()).unwrap_or_default();
+                let thumb_url = info
+                    .get("thumburl")
+                    .and_then(|u| u.as_str())
+                    .unwrap_or(full_url);
+                let desc_url = info
+                    .get("descriptionurl")
+                    .and_then(|u| u.as_str())
+                    .unwrap_or(full_url);
+
+                if !thumb_url.is_empty() && !desc_url.is_empty() {
+                    let idx = docs.len();
+                    docs.push(crate::store::DocumentRecord {
+                        id: (idx + 1) as i64,
+                        source_id: 0,
+                        url: desc_url.to_string(),
+                        title: clean_title,
+                        description: String::new(),
+                        content_hash: String::new(),
+                        lang: "en".to_string(),
+                        word_count: 0,
+                        fetched_at: chrono::Utc::now().to_rfc3339(),
+                        pinned: false,
+                        tags: vec!["Images".to_string(), "Wikimedia Commons".to_string()],
+                        snippet: None,
+                        score: Some(1.0 / (idx as f32 + 1.0)),
+                        source_kind: Some("web".to_string()),
+                        source_label: Some("commons.wikimedia.org".to_string()),
+                        sub_pages: Vec::new(),
+                        thumbnail: Some(thumb_url.to_string()),
+                        img_src: Some(thumb_url.to_string()),
+                        published_date: None,
+                        engine: Some("Wikimedia Commons".to_string()),
+                    });
                 }
             }
         }
+        docs
     }
-    links
+
+    let direct = fetch_commons(api_client, query).await;
+    if !direct.is_empty() {
+        return direct;
+    }
+
+    if let Some(suggestion) = resolve_wikipedia_suggestion(api_client, query).await {
+        return fetch_commons(api_client, &suggestion).await;
+    }
+
+    Vec::new()
+}
+
+async fn search_wikipedia_fallback(
+    api_client: &reqwest::Client,
+    query: &str,
+    query_terms: &[String],
+) -> Vec<crate::store::DocumentRecord> {
+    async fn fetch_wiki_list(
+        api_client: &reqwest::Client,
+        q: &str,
+        query_terms: &[String],
+    ) -> (Vec<crate::store::DocumentRecord>, Option<String>) {
+        let encoded = urlencoding_encode(q);
+        let url = format!(
+            "https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch={}&srlimit=10&utf8=1&format=json",
+            encoded
+        );
+        let resp = match api_client.get(&url).send().await {
+            Ok(r) if r.status().is_success() => r,
+            _ => return (Vec::new(), None),
+        };
+        let json = match resp.json::<serde_json::Value>().await {
+            Ok(j) => j,
+            Err(_) => return (Vec::new(), None),
+        };
+        let suggestion = json
+            .get("query")
+            .and_then(|qv| qv.get("searchinfo"))
+            .and_then(|si| si.get("suggestion"))
+            .and_then(|s| s.as_str())
+            .map(|s| s.to_string());
+
+        let items = match json
+            .get("query")
+            .and_then(|qv| qv.get("search"))
+            .and_then(|s| s.as_array())
+        {
+            Some(arr) => arr,
+            None => return (Vec::new(), suggestion),
+        };
+
+        let mut docs = Vec::new();
+        for (idx, item) in items.iter().enumerate() {
+            let title = item
+                .get("title")
+                .and_then(|t| t.as_str())
+                .unwrap_or_default()
+                .to_string();
+            if title.is_empty() {
+                continue;
+            }
+            let raw_snip_html = item
+                .get("snippet")
+                .and_then(|s| s.as_str())
+                .unwrap_or_default();
+            let clean_snip = strip_html_tags(raw_snip_html);
+            let page_url = format!(
+                "https://en.wikipedia.org/wiki/{}",
+                urlencoding_encode(&title.replace(' ', "_"))
+            );
+            let highlighted = if !clean_snip.is_empty() {
+                Some(highlight_snippets(&clean_snip, query_terms, 240))
+            } else {
+                None
+            };
+
+            docs.push(crate::store::DocumentRecord {
+                id: (idx + 1) as i64,
+                source_id: 0,
+                url: page_url,
+                title,
+                description: clean_snip.clone(),
+                content_hash: String::new(),
+                lang: "en".to_string(),
+                word_count: clean_snip.split_whitespace().count() as i64,
+                fetched_at: chrono::Utc::now().to_rfc3339(),
+                pinned: false,
+                tags: vec!["Web".to_string(), "Wikipedia".to_string()],
+                snippet: highlighted,
+                score: Some(1.0 / (idx as f32 + 1.0)),
+                source_kind: Some("web".to_string()),
+                source_label: Some("en.wikipedia.org".to_string()),
+                sub_pages: Vec::new(),
+                thumbnail: None,
+                img_src: None,
+                published_date: None,
+                engine: Some("Wikipedia".to_string()),
+            });
+        }
+        (docs, suggestion)
+    }
+
+    let (docs, suggestion) = fetch_wiki_list(api_client, query, query_terms).await;
+    if !docs.is_empty() {
+        return docs;
+    }
+    if let Some(sugg) = suggestion {
+        let mut retry_terms = query_terms.to_vec();
+        retry_terms.push(sugg.to_lowercase());
+        let (retry_docs, _) = fetch_wiki_list(api_client, &sugg, &retry_terms).await;
+        if !retry_docs.is_empty() {
+            return retry_docs;
+        }
+    }
+    Vec::new()
 }
 
 pub async fn populate_branches_for_top_result(
-    client: &reqwest::Client,
+    _client: &reqwest::Client,
     results: &mut Vec<crate::store::DocumentRecord>,
 ) {
     if results.is_empty() {
+        return;
+    }
+
+    // If Yahoo already provided rich inline sitelinks, keep them without blocking on extra HTTP calls
+    if results[0].sub_pages.len() >= 2 {
+        if results[0].sub_pages.len() > 6 {
+            results[0].sub_pages.truncate(6);
+        }
         return;
     }
 
@@ -405,15 +912,18 @@ pub async fn populate_branches_for_top_result(
 
     let host_parts: Vec<&str> = top_host.split('.').collect();
     let base_domain = if host_parts.len() >= 2 {
-        format!("{}.{}", host_parts[host_parts.len() - 2], host_parts[host_parts.len() - 1])
+        format!(
+            "{}.{}",
+            host_parts[host_parts.len() - 2],
+            host_parts[host_parts.len() - 1]
+        )
     } else {
         top_host.clone()
     };
 
-    let mut branches: Vec<crate::store::SubPageBranch> = Vec::new();
+    let mut branches: Vec<crate::store::SubPageBranch> = results[0].sub_pages.clone();
     let mut absorbed_indices = Vec::new();
 
-    // 1. Group same-domain results in remaining search hits as sub-page branches
     for (i, r) in results.iter().enumerate().skip(1) {
         if let Ok(u) = url::Url::parse(&r.url) {
             if let Some(h) = u.host_str() {
@@ -431,12 +941,17 @@ pub async fn populate_branches_for_top_result(
 
                     if !clean_title.is_empty()
                         && clean_title != results[0].title
-                        && !branches.iter().any(|b| b.title == clean_title || b.url == r.url)
+                        && !branches
+                            .iter()
+                            .any(|b| b.title == clean_title || b.url == r.url)
                     {
                         branches.push(crate::store::SubPageBranch {
                             title: clean_title,
                             url: r.url.clone(),
-                            snippet: r.snippet.clone().or_else(|| Some(format!("Halaman resmi di {}", h))),
+                            snippet: r
+                                .snippet
+                                .clone()
+                                .or_else(|| Some(format!("Halaman resmi di {}", h))),
                         });
                         absorbed_indices.push(i);
                         if branches.len() >= 6 {
@@ -448,43 +963,10 @@ pub async fn populate_branches_for_top_result(
         }
     }
 
-    // 2. If fewer than 6 branches, fetch top domain navigation links
-    if branches.len() < 6 {
-        let fetched_html = match client
-            .get(&top_url)
-            .timeout(std::time::Duration::from_secs(3))
-            .send()
-            .await
-        {
-            Ok(resp) => resp.text().await.ok(),
-            Err(_) => None,
-        };
-
-        if let Some(html) = fetched_html {
-            let extracted = extract_nav_links_from_html(&html, &parsed_top, &base_domain);
-            for (text, abs_str) in extracted {
-                if !branches.iter().any(|b| b.title.eq_ignore_ascii_case(&text) || b.url == abs_str) {
-                    branches.push(crate::store::SubPageBranch {
-                        title: text.clone(),
-                        url: abs_str,
-                        snippet: Some(format!("Kunjungi bagian {} di {}", text, top_host)),
-                    });
-                    if branches.len() >= 6 {
-                        break;
-                    }
-                }
-            }
-        }
-    }
-
-    // Enforce condition: min 4, max 6
-    if branches.len() >= 4 {
-        if branches.len() > 6 {
-            branches.truncate(6);
-        }
+    if branches.len() >= 2 {
+        branches.truncate(6);
         results[0].sub_pages = branches;
 
-        // Remove absorbed items from search results list in reverse order
         absorbed_indices.sort_unstable_by(|a, b| b.cmp(a));
         for idx in absorbed_indices {
             if idx < results.len() {
@@ -494,88 +976,116 @@ pub async fn populate_branches_for_top_result(
     }
 }
 
-pub async fn search_live_web(query: &str) -> Result<Vec<crate::store::DocumentRecord>, String> {
+pub async fn search_live_web_category(
+    query: &str,
+    category: &str,
+) -> Result<Vec<crate::store::DocumentRecord>, String> {
+    let trimmed = query.trim();
+    if trimmed.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let mut browser_headers = reqwest::header::HeaderMap::new();
+    browser_headers.insert(
+        reqwest::header::ACCEPT,
+        reqwest::header::HeaderValue::from_static(
+            "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        ),
+    );
+    browser_headers.insert(
+        reqwest::header::ACCEPT_LANGUAGE,
+        reqwest::header::HeaderValue::from_static("en-US,en;q=0.9,id;q=0.8"),
+    );
+
     let client = reqwest::Client::builder()
-        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
-        .timeout(std::time::Duration::from_secs(8))
-        .danger_accept_invalid_certs(true)
+        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
+        .default_headers(browser_headers)
+        .timeout(std::time::Duration::from_secs(7))
         .build()
         .map_err(|e| e.to_string())?;
 
-    let encoded = urlencoding_encode(query);
-    let search_url = format!("https://www.bing.com/search?q={}&setlang=en", encoded);
+    let api_client = reqwest::Client::builder()
+        .user_agent("QoriBrowser/1.0 (Local-First Desktop Search)")
+        .timeout(std::time::Duration::from_secs(6))
+        .build()
+        .map_err(|e| e.to_string())?;
 
-    // Try Bing first
-    let html_opt = match client.get(&search_url).send().await {
-        Ok(resp) if resp.status().is_success() => resp.text().await.ok(),
-        _ => None,
-    };
+    let encoded = urlencoding_encode(trimmed);
+    let parsed_criteria = parse_search_syntax(trimmed);
+    let query_terms = [parsed_criteria.terms, parsed_criteria.phrases].concat();
 
-    if let Some(html) = html_opt {
-        let mut results = parse_bing_results(&html);
-        if !results.is_empty() {
-            populate_branches_for_top_result(&client, &mut results).await;
-            return Ok(results);
+    match category {
+        "images" => {
+            let imgs = search_wikimedia_images(&api_client, trimmed).await;
+            return Ok(imgs);
         }
+        "videos" => {
+            let vid_url = format!("https://www.bing.com/videos/search?q={}&setlang=en", encoded);
+            if let Ok(resp) = client.get(&vid_url).send().await {
+                if resp.status().is_success() {
+                    if let Ok(html) = resp.text().await {
+                        let vids = parse_bing_videos(&html);
+                        if !vids.is_empty() {
+                            return Ok(vids);
+                        }
+                    }
+                }
+            }
+        }
+        "news" => {
+            let news_url = format!("https://www.bing.com/news/search?q={}&setlang=en", encoded);
+            if let Ok(resp) = client.get(&news_url).send().await {
+                if resp.status().is_success() {
+                    if let Ok(html) = resp.text().await {
+                        let articles = parse_bing_news(&html, &query_terms);
+                        if !articles.is_empty() {
+                            return Ok(articles);
+                        }
+                    }
+                }
+            }
+            let yahoo_news_url = format!("https://news.search.yahoo.com/search?p={}", encoded);
+            if let Ok(resp) = client.get(&yahoo_news_url).send().await {
+                if resp.status().is_success() {
+                    if let Ok(html) = resp.text().await {
+                        let articles = parse_yahoo_results(&html, &query_terms);
+                        if !articles.is_empty() {
+                            return Ok(articles);
+                        }
+                    }
+                }
+            }
+        }
+        _ => {}
     }
 
-    // Fallback: Wikipedia OpenSearch API
-    let wiki_url = format!(
-        "https://en.wikipedia.org/w/api.php?action=opensearch&search={}&limit=10&namespace=0&format=json",
-        encoded
-    );
-    if let Ok(resp) = client.get(&wiki_url).send().await {
-        if let Ok(json) = resp.json::<serde_json::Value>().await {
-            if let Some(arr) = json.as_array() {
-                if arr.len() >= 4 {
-                    let titles = arr[1].as_array();
-                    let snippets = arr[2].as_array();
-                    let urls = arr[3].as_array();
-                    if let (Some(titles), Some(snippets), Some(urls)) = (titles, snippets, urls) {
-                        let mut docs = Vec::new();
-                        for (i, title_val) in titles.iter().enumerate() {
-                            let title = title_val.as_str().unwrap_or("").to_string();
-                            let link = urls.get(i).and_then(|u| u.as_str()).unwrap_or("").to_string();
-                            let snippet = snippets.get(i).and_then(|s| s.as_str()).unwrap_or("").to_string();
-                            if !title.is_empty() && !link.is_empty() {
-                                let domain = url::Url::parse(&link)
-                                    .ok()
-                                    .and_then(|u| u.host_str().map(|s| s.to_string()))
-                                    .unwrap_or_else(|| "en.wikipedia.org".to_string());
-                                docs.push(crate::store::DocumentRecord {
-                                    id: (i + 1) as i64,
-                                    source_id: 0,
-                                    url: link,
-                                    title,
-                                    description: snippet.clone(),
-                                    content_hash: String::new(),
-                                    lang: "id".to_string(),
-                                    word_count: snippet.split_whitespace().count() as i64,
-                                    fetched_at: chrono::Utc::now().to_rfc3339(),
-                                    pinned: false,
-                                    tags: vec!["Web".to_string(), "Wikipedia".to_string()],
-                                    snippet: if snippet.is_empty() { None } else { Some(snippet) },
-                                    score: Some(1.0 / (i as f32 + 1.0)),
-                                    source_kind: Some("web".to_string()),
-                                    source_label: Some(domain),
-                                    sub_pages: Vec::new(),
-                                    thumbnail: None,
-                                    img_src: None,
-                                    published_date: None,
-                                    engine: None,
-                                });
-                            }
-                        }
-                        if !docs.is_empty() {
-                            return Ok(docs);
-                        }
+    // Primary general web search: Yahoo Search (regional + global fallback, typo-tolerant & fast)
+    let yahoo_urls = [
+        format!("https://id.search.yahoo.com/search?p={}", encoded),
+        format!("https://search.yahoo.com/search?p={}", encoded),
+    ];
+
+    for y_url in yahoo_urls {
+        if let Ok(resp) = client.get(&y_url).send().await {
+            if resp.status().is_success() {
+                if let Ok(html) = resp.text().await {
+                    let mut results = parse_yahoo_results(&html, &query_terms);
+                    if !results.is_empty() {
+                        populate_branches_for_top_result(&client, &mut results).await;
+                        return Ok(results);
                     }
                 }
             }
         }
     }
 
-    Ok(Vec::new())
+    // Fallback: Wikipedia Search API with automatic spellcheck suggestion retry
+    let wiki_docs = search_wikipedia_fallback(&api_client, trimmed, &query_terms).await;
+    Ok(wiki_docs)
+}
+
+pub async fn search_live_web(query: &str) -> Result<Vec<crate::store::DocumentRecord>, String> {
+    search_live_web_category(query, "general").await
 }
 
 fn urlencoding_encode(s: &str) -> String {
@@ -636,10 +1146,25 @@ mod tests {
         assert!(highlighted.contains("<mark>locally</mark>"));
     }
 
+    #[test]
+    fn test_yahoo_redirect_and_utf8_highlighting() {
+        let raw = "https://r.search.yahoo.com/_ylt=abc/RV=2/RE=1797/RO=10/RU=https%3a%2f%2fwww.youtube.com%2f/RK=2/RS=xyz";
+        assert_eq!(decode_yahoo_redirect_url(raw), "https://www.youtube.com/");
+
+        // Ensure multi-byte UTF-8 characters never panic on slice boundaries
+        let utf8_text = "Video › Musik · Café — 日本語のテキストと絵文字 🎬 YouTube streaming platform terbaik untuk semua kreator.";
+        let highlighted = highlight_snippets(utf8_text, &["youtube".to_string()], 45);
+        assert!(!highlighted.is_empty());
+    }
+
     #[tokio::test]
     async fn test_live_web_search_resilience() {
-        // Must never panic, even if offline
-        let res = search_live_web("test").await;
+        // Must never panic, even if offline, and verify typo query handling when online
+        let res = search_live_web("youtbe").await;
         assert!(res.is_ok());
+        let docs = res.unwrap();
+        if !docs.is_empty() {
+            println!("Top result for 'youtbe': {} -> {} (sub_pages: {})", docs[0].title, docs[0].url, docs[0].sub_pages.len());
+        }
     }
 }

@@ -1,3 +1,4 @@
+pub mod browser;
 pub mod crawler;
 pub mod embed;
 pub mod indexer;
@@ -6,6 +7,7 @@ pub mod ipc;
 pub mod search;
 pub mod store;
 
+use browser::BrowserState;
 use indexer::SearchIndex;
 use ipc::AppState;
 use std::sync::Arc;
@@ -48,6 +50,7 @@ pub fn run() {
             }
 
             app.manage(AppState { db, index });
+            app.manage(BrowserState::default());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -70,7 +73,14 @@ pub fn run() {
             ipc::get_settings,
             ipc::window_minimize,
             ipc::window_toggle_maximize,
-            ipc::window_close
+            ipc::window_close,
+            browser::webtab_open,
+            browser::webtab_navigate,
+            browser::webtab_set_bounds,
+            browser::webtab_set_visible,
+            browser::webtab_hide_all,
+            browser::webtab_close,
+            browser::webtab_action
         ])
         .run(tauri::generate_context!())
         .expect("error while building tauri application");

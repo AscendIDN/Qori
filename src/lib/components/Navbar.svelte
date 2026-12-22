@@ -24,6 +24,7 @@
 		Layers
 	} from 'lucide-svelte';
 	import type { SearchMode, BrowserTab } from '../types';
+	import { api } from '../api';
 
 	let {
 		tabs = $bindable<BrowserTab[]>([]),
@@ -31,9 +32,11 @@
 		query = $bindable(''),
 		mode = 'keyword',
 		onSearch = (q: string, m: SearchMode) => {},
+		onOpenUrl = (url: string, title?: string) => {},
 		onNewTab = () => {},
 		onOpenSettings = (section: 'general' | 'library' | 'sources') => {},
 		theme = $bindable<'dark' | 'light'>('dark'),
+		isOverlayOpen = $bindable(false),
 		isLoading = false
 	}: {
 		tabs: BrowserTab[];
@@ -41,9 +44,11 @@
 		query?: string;
 		mode?: SearchMode;
 		onSearch?: (q: string, m: SearchMode) => void;
+		onOpenUrl?: (url: string, title?: string) => void;
 		onNewTab?: () => void;
 		onOpenSettings?: (section: 'general' | 'library' | 'sources') => void;
 		theme: 'dark' | 'light';
+		isOverlayOpen?: boolean;
 		isLoading?: boolean;
 	} = $props();
 
@@ -68,6 +73,12 @@
 		queryInput = query;
 	});
 
+	// Notify parent whenever any dropdown popover is open so native child webviews don't cover popovers
+	$effect(() => {
+		isOverlayOpen =
+			isMenuOpen || isVpnPopoverOpen || isDownloadPopoverOpen || isScreenshotPopoverOpen;
+	});
+
 	function isUrl(str: string): boolean {
 		const trimmed = str.trim();
 		if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) return true;
@@ -90,18 +101,13 @@
 
 		if (isUrl(val)) {
 			const formatted = formatUrl(val);
-			const cur = tabs.find((t) => t.id === activeTabId);
-			if (cur) {
-				cur.page = 'web';
-				cur.url = formatted;
-				try {
-					cur.title = new URL(formatted).hostname.replace(/^www\./, '');
-				} catch {
-					cur.title = formatted;
-				}
-				cur.query = formatted;
-				query = formatted;
+			let hostTitle = formatted;
+			try {
+				hostTitle = new URL(formatted).hostname.replace(/^www\./, '');
+			} catch {
+				hostTitle = formatted;
 			}
+			onOpenUrl(formatted, hostTitle);
 		} else {
 			onSearch(val, mode);
 		}
@@ -109,7 +115,12 @@
 
 	function handleBack() {
 		const cur = tabs.find((t) => t.id === activeTabId);
-		if (cur && (cur.page === 'results' || cur.page === 'settings' || cur.page === 'web')) {
+		if (!cur) return;
+		if (cur.page === 'web' && api.isTauri()) {
+			api.webtabAction(cur.id, 'back');
+			return;
+		}
+		if (cur.page === 'results' || cur.page === 'settings' || cur.page === 'web') {
 			cur.page = 'search';
 			cur.title = 'Start Page';
 			cur.query = '';
@@ -121,14 +132,22 @@
 
 	function handleForward() {
 		const cur = tabs.find((t) => t.id === activeTabId);
-		if (cur && cur.page === 'search' && queryInput.trim().length > 0) {
+		if (!cur) return;
+		if (cur.page === 'web' && api.isTauri()) {
+			api.webtabAction(cur.id, 'forward');
+			return;
+		}
+		if (cur.page === 'search' && queryInput.trim().length > 0) {
 			submitQuery();
 		}
 	}
 
 	async function handleRefresh() {
 		isRefreshing = true;
-		if (queryInput.trim().length > 0) {
+		const cur = tabs.find((t) => t.id === activeTabId);
+		if (cur?.page === 'web') {
+			await api.webtabAction(cur.id, 'reload');
+		} else if (queryInput.trim().length > 0) {
 			onSearch(queryInput.trim(), mode);
 		}
 		setTimeout(() => {
@@ -175,7 +194,7 @@
 	}
 </script>
 
-<div class="relative z-20 flex h-[50px] w-full items-center justify-between px-3 bg-[var(--chrome-surface)] backdrop-blur-2xl border-b border-white/10 select-none">
+<div class="relative z-20 flex h-[50px] w-full items-center gap-2 px-3 bg-[var(--chrome-surface)] backdrop-blur-2xl border-b border-white/10 select-none">
 	<!-- Left Navigation Pill Controls: Back, Forward, Reload -->
 	<div class="flex items-center gap-1 shrink-0">
 		<button
@@ -208,8 +227,8 @@
 		</button>
 	</div>
 
-	<!-- Center: Large Rounded Address / Search Pill Container -->
-	<div class="relative flex-1 max-w-[840px] mx-3">
+	<!-- Center: Full-Width Rounded Address / Search Pill Container -->
+	<div class="relative flex-1 min-w-0">
 		<div
 			class="relative flex h-[34px] w-full items-center gap-2 rounded-full bg-[var(--chrome-urlbar)] px-3 text-xs shadow-inner border border-white/10 focus-within:border-[var(--accent)] focus-within:ring-2 focus-within:ring-[var(--accent-soft)] transition-all"
 		>
@@ -281,7 +300,7 @@
 				type="text"
 				bind:value={queryInput}
 				placeholder="Search with QORI or enter web address"
-				class="flex-1 bg-transparent text-xs text-[var(--text)] placeholder-[var(--text-faint)] focus:outline-none"
+				class="flex-1 min-w-0 bg-transparent text-xs text-[var(--text)] placeholder-[var(--text-faint)] focus:outline-none"
 				onkeydown={(e) => {
 					if (e.key === 'Enter') submitQuery();
 				}}

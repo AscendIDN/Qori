@@ -6,6 +6,10 @@ export interface BrowserTab {
 	page: 'search' | 'results' | 'settings' | 'web';
 	query: string;
 	url?: string;
+	returnPage?: 'search' | 'results';
+	returnQuery?: string;
+	isLoadingWeb?: boolean;
+	navSeq?: number;
 	settingsSection?: 'general' | 'library' | 'sources';
 }
 

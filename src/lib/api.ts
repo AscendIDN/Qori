@@ -85,7 +85,7 @@ let mockSources = [...MOCK_SOURCES];
 export const api = {
 	async search(
 		query: string,
-		mode: SearchMode = 'keyword',
+		mode: SearchMode = 'hybrid',
 		filter?: SearchFilter
 	): Promise<SearchResponse> {
 		try {
@@ -96,37 +96,114 @@ export const api = {
 			if (!q) {
 				return { documents: [], total: 0, duration_ms: 0, query };
 			}
+			const stripHtml = (html: string) => html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+
 			try {
-				const resp = await fetch(
-					`https://en.wikipedia.org/w/api.php?action=opensearch&search=${encodeURIComponent(q)}&limit=10&namespace=0&format=json&origin=*`
-				);
-				if (resp.ok) {
+				if (filter?.category === 'images') {
+					const fetchCommons = async (term: string): Promise<DocumentItem[]> => {
+						const r = await fetch(
+							`https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(term)}&gsrnamespace=6&gsrlimit=24&prop=imageinfo&iiprop=url&iiurlwidth=640&format=json&origin=*`
+						);
+						if (!r.ok) return [];
+						const data = await r.json();
+						const pages = data?.query?.pages ? Object.values(data.query.pages) : [];
+						return (pages as Array<Record<string, any>>)
+							.map((p, idx) => {
+								const info = p?.imageinfo?.[0];
+								const thumb = info?.thumburl || info?.url;
+								const pageUrl = info?.descriptionurl || info?.url;
+								if (!thumb || !pageUrl) return null;
+								const rawTitle = String(p?.title || '').replace(/^File:/, '');
+								const cleanTitle = rawTitle.replace(/\.[^.]+$/, '').replace(/_/g, ' ');
+								return {
+									id: idx + 1,
+									source_id: 0,
+									url: pageUrl,
+									title: cleanTitle,
+									description: '',
+									content_hash: '',
+									lang: 'en',
+									word_count: 0,
+									fetched_at: new Date().toISOString(),
+									pinned: false,
+									tags: ['Images', 'Wikimedia Commons'],
+									score: 1 / (idx + 1),
+									source_kind: 'web',
+									source_label: 'commons.wikimedia.org',
+									thumbnail: thumb,
+									img_src: thumb,
+									engine: 'Wikimedia Commons'
+								} as DocumentItem;
+							})
+							.filter((x): x is DocumentItem => x !== null);
+					};
+
+					let imgs = await fetchCommons(q);
+					if (imgs.length === 0) {
+						const sr = await fetch(
+							`https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(q)}&srlimit=1&utf8=1&format=json&origin=*`
+						);
+						if (sr.ok) {
+							const sj = await sr.json();
+							const sugg = sj?.query?.searchinfo?.suggestion;
+							if (sugg) imgs = await fetchCommons(sugg);
+						}
+					}
+					return {
+						documents: imgs,
+						total: imgs.length,
+						duration_ms: Math.round(performance.now() - start),
+						query,
+						mode
+					};
+				}
+
+				const fetchWikiSearch = async (term: string) => {
+					const resp = await fetch(
+						`https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(term)}&srlimit=12&utf8=1&format=json&origin=*`
+					);
+					if (!resp.ok) return { docs: [] as DocumentItem[], suggestion: null as string | null };
 					const data = await resp.json();
-					const titles: string[] = data[1] || [];
-					const snippets: string[] = data[2] || [];
-					const urls: string[] = data[3] || [];
-					const docs: DocumentItem[] = titles.map((title, idx) => ({
-						id: idx + 1,
-						source_id: 0,
-						url: urls[idx] || `https://en.wikipedia.org/wiki/${encodeURIComponent(title)}`,
-						title,
-						description: snippets[idx] || title,
-						content_hash: '',
-						lang: 'id',
-						word_count: 500,
-						fetched_at: new Date().toISOString(),
-						pinned: false,
-						tags: ['Web'],
-						snippet: snippets[idx] || undefined,
-						score: 1 / (idx + 1),
-						source_kind: 'web',
-						source_label: urls[idx] ? new URL(urls[idx]).hostname : 'en.wikipedia.org'
-					}));
+					const items: Array<Record<string, any>> = data?.query?.search || [];
+					const suggestion: string | null = data?.query?.searchinfo?.suggestion || null;
+					const docs: DocumentItem[] = items.map((it, idx) => {
+						const title = String(it.title || '');
+						const cleanSnippet = stripHtml(String(it.snippet || ''));
+						const url = `https://en.wikipedia.org/wiki/${encodeURIComponent(title.replace(/ /g, '_'))}`;
+						return {
+							id: idx + 1,
+							source_id: 0,
+							url,
+							title,
+							description: cleanSnippet || title,
+							content_hash: '',
+							lang: 'en',
+							word_count: Number(it.wordcount || 300),
+							fetched_at: new Date().toISOString(),
+							pinned: false,
+							tags: ['Web', 'Wikipedia'],
+							snippet: cleanSnippet || undefined,
+							score: 1 / (idx + 1),
+							source_kind: 'web',
+							source_label: 'en.wikipedia.org',
+							engine: 'Wikipedia'
+						};
+					});
+					return { docs, suggestion };
+				};
+
+				let { docs, suggestion } = await fetchWikiSearch(q);
+				if (docs.length === 0 && suggestion) {
+					const retry = await fetchWikiSearch(suggestion);
+					docs = retry.docs;
+				}
+				if (docs.length > 0) {
 					return {
 						documents: docs,
 						total: docs.length,
 						duration_ms: Math.round(performance.now() - start),
-						query
+						query,
+						mode
 					};
 				}
 			} catch (fetchErr) {
@@ -137,7 +214,8 @@ export const api = {
 				documents: [],
 				total: 0,
 				duration_ms: Math.round(performance.now() - start),
-				query
+				query,
+				mode
 			};
 		}
 	},
@@ -334,6 +412,89 @@ export const api = {
 			return await invokeTauri<Record<string, string>>('get_settings');
 		} catch {
 			return {};
+		}
+	},
+
+	isTauri(): boolean {
+		return isTauri();
+	},
+
+	async webtabOpen(params: {
+		tabId: string;
+		url: string;
+		x: number;
+		y: number;
+		width: number;
+		height: number;
+		navigateIfExists: boolean;
+		visible: boolean;
+	}): Promise<{ label: string; current_url: string } | null> {
+		if (!isTauri()) return null;
+		try {
+			return await invokeTauri<{ label: string; current_url: string }>('webtab_open', params);
+		} catch (err) {
+			console.error('[webtab_open] failed:', err);
+			return null;
+		}
+	},
+
+	async webtabNavigate(tabId: string, url: string): Promise<void> {
+		if (!isTauri()) return;
+		try {
+			await invokeTauri<void>('webtab_navigate', { tabId, url });
+		} catch (err) {
+			console.warn('[webtab_navigate] failed:', err);
+		}
+	},
+
+	async webtabSetBounds(
+		tabId: string,
+		x: number,
+		y: number,
+		width: number,
+		height: number
+	): Promise<void> {
+		if (!isTauri()) return;
+		try {
+			await invokeTauri<void>('webtab_set_bounds', { tabId, x, y, width, height });
+		} catch (err) {
+			console.warn('[webtab_set_bounds] failed:', err);
+		}
+	},
+
+	async webtabSetVisible(tabId: string, visible: boolean): Promise<void> {
+		if (!isTauri()) return;
+		try {
+			await invokeTauri<void>('webtab_set_visible', { tabId, visible });
+		} catch (err) {
+			console.warn('[webtab_set_visible] failed:', err);
+		}
+	},
+
+	async webtabHideAll(): Promise<void> {
+		if (!isTauri()) return;
+		try {
+			await invokeTauri<void>('webtab_hide_all');
+		} catch (err) {
+			console.warn('[webtab_hide_all] failed:', err);
+		}
+	},
+
+	async webtabClose(tabId: string): Promise<void> {
+		if (!isTauri()) return;
+		try {
+			await invokeTauri<void>('webtab_close', { tabId });
+		} catch (err) {
+			console.warn('[webtab_close] failed:', err);
+		}
+	},
+
+	async webtabAction(tabId: string, action: 'reload' | 'back' | 'forward'): Promise<void> {
+		if (!isTauri()) return;
+		try {
+			await invokeTauri<void>('webtab_action', { tabId, action });
+		} catch (err) {
+			console.warn('[webtab_action] failed:', err);
 		}
 	}
 };
