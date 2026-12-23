@@ -391,12 +391,19 @@
 		<!-- Main Content Area: Seamless over wallpaper without enclosing card -->
 		<main class="relative flex-1 min-h-0 overflow-y-auto overflow-x-hidden no-scrollbar">
 			{#key activeTab.id + '-' + activeTab.page}
-				<div class={activeTab.page === 'web' ? 'min-h-full' : 'screen-wipe min-h-full'}>
+				<div
+					class={activeTab.page === 'web'
+						? 'min-h-full'
+						: activeTab.page === 'search'
+							? 'screen-wipe h-full min-h-full'
+							: 'screen-wipe min-h-full'}
+				>
 					{#if activeTab.page === 'search'}
 						<StartPage
 							onSearch={handleSearch}
 							onOpenUrl={handleOpenUrl}
 							{stats}
+							{theme}
 						/>
 					{:else if activeTab.page === 'results'}
 						<ResultsScreen
